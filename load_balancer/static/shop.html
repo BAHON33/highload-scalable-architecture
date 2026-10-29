@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CloudTech Store - Жоғары жүктемелі бұлттық интернет-дүкен</title>
+    <link rel="stylesheet" href="/static/shop.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+    <!-- Жоғарғы бұлттық мониторинг плашкасы -->
+    <div class="cloud-status-banner">
+        <div class="cs-content">
+            <span class="pulse-indicator"></span>
+            <span class="cs-text">
+                🌐 <strong>Кластер:</strong> Өңдеген сервер: 
+                <span class="server-tag" id="handledByTag">Жүктелуде...</span>
+            </span>
+            <span class="server-tag" id="cacheSourceTag" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); margin-left: 6px;">⚡ REDIS CACHE</span>
+            <span class="latency-text" id="latencyTag">~0 ms</span>
+        </div>
+        <div class="cs-actions">
+            <a href="/dashboard" class="btn-admin-link">⚙️ DevOps / Мониторинг панелі</a>
+        </div>
+    </div>
+
+    <!-- Басты навигация -->
+    <header class="navbar">
+        <div class="nav-container">
+            <a href="/" class="brand-logo">
+                <span class="logo-icon">⚡</span>
+                <span class="logo-title">CloudTech</span>
+                <span class="logo-sub">Store</span>
+            </a>
+
+            <!-- Іздеу жолағы -->
+            <div class="search-box">
+                <input type="text" id="searchInput" placeholder="Тауарларды іздеу (MacBook, iPhone, Sony...)" oninput="handleSearch()">
+                <button class="search-btn">🔍</button>
+            </div>
+
+            <!-- Әрекеттер батырмалары -->
+            <div class="nav-actions">
+                <button class="orders-trigger" onclick="toggleOrdersModal()">
+                    <span class="nav-icon">📦</span>
+                    <span class="nav-btn-text">Тапсырыстарым</span>
+                </button>
+
+                <button class="cart-trigger" onclick="toggleCartModal()">
+                    <span class="nav-icon">🛒</span>
+                    <span class="nav-btn-text">Себет</span>
+                    <span class="cart-count" id="cartCountBadge">0</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Hero Бөлімі -->
+    <section class="hero-section">
+        <div class="hero-content">
+            <span class="hero-badge">🚀 3-ТҮЙІНДІ ЖОҒАРЫ ЖҮКТЕМЕЛІ КЛАСТЕР + REDIS + SQLITE DB</span>
+            <h1>Премиум Электроника — 0-Кідіріспен Жылдам Тапсырыс</h1>
+            <p>Барлық тауарлар мен тапсырыстар бұлттық Load Balancer арқылы теңгерілген микросерверлер пулында сақталып, Redis In-Memory кэшінен лезде беріледі.</p>
+            <div class="hero-tags">
+                <span>🛡️ 99.99% Uptime</span>
+                <span>⚡ Auto-Failover (Zero Downtime)</span>
+                <span>🏎️ Redis In-Memory (0.5ms)</span>
+                <span>🗄️ SQLite ACID Тұрақтылығы</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- Негізгі тауарлар бөлімі -->
+    <main class="main-content">
+        <!-- Құралдар жолағы (Toolbar: Categories + Sort) -->
+        <div class="shop-toolbar">
+            <div class="category-tabs">
+                <button class="cat-btn active" data-cat="all" onclick="filterCategory('all')">Барлығы</button>
+                <button class="cat-btn" data-cat="laptops" onclick="filterCategory('laptops')">💻 Ноутбуктер</button>
+                <button class="cat-btn" data-cat="smartphones" onclick="filterCategory('smartphones')">📱 Смартфондар</button>
+                <button class="cat-btn" data-cat="accessories" onclick="filterCategory('accessories')">🎧 Құлаққаптар</button>
+                <button class="cat-btn" data-cat="watches" onclick="filterCategory('watches')">⌚ Ақылды сағаттар</button>
+            </div>
+
+            <div class="sort-wrapper">
+                <label for="sortSelect">Сұрыптау:</label>
+                <select id="sortSelect" onchange="handleSortChange()">
+                    <option value="default">Танымалдылығы бойынша</option>
+                    <option value="price_asc">Бағасы: Арзаннан қымбатқа ↑</option>
+                    <option value="price_desc">Бағасы: Қымбаттан арзанға ↓</option>
+                    <option value="rating">Рейтингі бойынша (★)</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Тауарлар торы (Products Grid) -->
+        <div class="products-grid" id="productsGrid">
+            <div class="loading-state">
+                <div class="spinner"></div>
+                <p>Тауарлар бұлттан жүктелуде...</p>
+            </div>
+        </div>
+    </main>
+
+    <!-- Себет модальді терезесі (Cart Modal) -->
+    <div class="modal-overlay" id="cartModal" style="display: none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>🛒 Сіздің Себетіңіз</h2>
+                <button class="close-btn" onclick="toggleCartModal()">&times;</button>
+            </div>
+            
+            <div class="cart-items" id="cartItemsContainer">
+                <!-- Тауарлар тізімі -->
+            </div>
+
+            <div class="cart-summary" id="cartSummaryBlock">
+                <div class="summary-row">
+                    <span>Жалпы сома:</span>
+                    <strong class="total-price" id="cartTotalPrice">0 ₸</strong>
+                </div>
+
+                <!-- Тапсырыс беру формасы -->
+                <div class="checkout-form">
+                    <h3>Тапсырыс беруші деректері:</h3>
+                    <input type="text" id="custName" placeholder="Аты-жөніңіз (мысалы: Азамат)" oninput="saveCustomerInfo()">
+                    <input type="tel" id="custPhone" placeholder="Телефон нөміріңіз (+7 ...)" oninput="saveCustomerInfo()">
+                    <input type="text" id="custAddr" placeholder="Жеткізу мекенжайы (Қала, көше...)" oninput="saveCustomerInfo()">
+                    <button class="btn-checkout" id="btnCheckout" onclick="submitOrder()">
+                        ✅ Тапсырысты Рәсімдеу (Бұлтқа жіберу)
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Тапсырыстар тарихы модалі (Orders History Modal) -->
+    <div class="modal-overlay" id="ordersModal" style="display: none;">
+        <div class="modal-content" style="max-width: 650px;">
+            <div class="modal-header">
+                <h2>📦 Менің Тапсырыстарым (Дерекқор тарихы)</h2>
+                <button class="close-btn" onclick="toggleOrdersModal()">&times;</button>
+            </div>
+            
+            <div class="orders-history-container" id="ordersHistoryContainer">
+                <div style="text-align: center; padding: 30px; color: var(--text-secondary);">
+                    Тапсырыстар тарихы жүктелуде...
+                </div>
+            </div>
+
+            <div style="padding: 16px; text-align: right; border-top: 1px solid var(--border);">
+                <button class="btn-secondary" onclick="toggleOrdersModal()">Жабу</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Тапсырыс сәтті қабылданды модалі -->
+    <div class="modal-overlay" id="orderSuccessModal" style="display: none;">
+        <div class="modal-content success-card">
+            <div class="success-icon">🎉</div>
+            <h2>Тапсырыс Сәтті Қабылданды!</h2>
+            <p class="order-id-text" id="confirmedOrderId">Тапсырыс #ORD-000000</p>
+            
+            <div class="cloud-receipt">
+                <div class="cr-row">
+                    <span>Өңдеген бұлттық түйін:</span>
+                    <strong class="highlight-node" id="confirmedNode">Server-1</strong>
+                </div>
+                <div class="cr-row">
+                    <span>Дерекқор транзакциясы:</span>
+                    <span class="cr-status">✅ Жазылды (ACID Commit)</span>
+                </div>
+                <div class="cr-row">
+                    <span>Redis кэші:</span>
+                    <span class="cr-status">⚡ Авто-тазартылды (Eviction)</span>
+                </div>
+                <div class="cr-row">
+                    <span>Жалпы сома:</span>
+                    <strong id="confirmedTotal">0 ₸</strong>
+                </div>
+                <div class="cr-row">
+                    <span>Жеткізу күйі:</span>
+                    <span class="cr-status">Дайындалуда</span>
+                </div>
+            </div>
+
+            <p class="success-hint">Бұл сұраныс Load Balancer арқылы кластердегі нақты жұмысшы түйінге бағытталып, дерекқорға толық жазылды.</p>
+            <div class="success-actions">
+                <button class="btn-secondary" onclick="closeSuccessModal()">🛍️ Дүкенге оралу</button>
+                <a href="/dashboard" class="btn-primary">📊 Админ панельден көру</a>
+            </div>
+        </div>
+    </div>
+
+    <!-- Төменгі деректеме -->
+    <footer class="footer">
+        <p>© 2026 CloudTech Store — Жоғары жүктемелі масштабталатын бұлттық веб-қосымша</p>
+        <p>L7 Load Balancer, Redis In-Memory, FastAPI Cluster, SQLite ACID DB, Docker & Kubernetes</p>
+    </footer>
+
+    <script src="/static/shop.js"></script>
+</body>
+</html>

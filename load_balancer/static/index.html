@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Бұлттық ортадағы масштабталатын архитектура және Load Balancer</title>
+    <!-- Chart.js CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="/static/style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Жоғарғы навигация және тақырып -->
+        <header class="header">
+            <div class="header-left">
+                <div class="logo-badge">
+                    <span class="pulse-dot"></span>
+                    <span>CLOUD-LB CLUSTER</span>
+                </div>
+                <div>
+                    <h1>Жоғары жүктемелі веб-қосымшаның масштабталатын архитектурасы</h1>
+                    <p class="subtitle">Reverse Proxy, Load Balancer (L7), Multi-Node Failover & Stress Testing зертханасы</p>
+                </div>
+            </div>
+            <div class="header-right">
+                <a href="/shop" class="btn btn-primary" style="text-decoration: none; padding: 8px 14px; font-size: 13px;">
+                    🛍️ Интернет-дүкен (Клиент)
+                </a>
+                <div class="stat-pill">
+                    <span class="label">Кластер күйі:</span>
+                    <span class="value active" id="clusterStatusText">ОНЛАЙН (3/3)</span>
+                </div>
+                <div class="stat-pill">
+                    <span class="label">Жалпы сұраныстар:</span>
+                    <span class="value" id="globalTotalReqs">0</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Негізгі панель -->
+        <div class="dashboard-grid">
+            <!-- 1. Басқару және Алгоритм таңдау бөлімі -->
+            <section class="card config-card">
+                <div class="card-header">
+                    <h2>⚙️ Балансировка Алгоритмін Басқару</h2>
+                    <span class="tag" id="currentAlgoBadge">ROUND_ROBIN</span>
+                </div>
+                <div class="card-body">
+                    <p class="info-text">
+                        Серверлер арасында жүктемені тарату тәсілін таңдаңыз. Алгоритмді ауыстыру дереу күшіне енеді.
+                    </p>
+                    <div class="algo-buttons">
+                        <button class="btn btn-algo active" data-algo="round_robin" onclick="setAlgorithm('round_robin')">
+                            <strong>Round Robin</strong>
+                            <small>Кезекпен тең бөлу</small>
+                        </button>
+                        <button class="btn btn-algo" data-algo="weighted_round_robin" onclick="setAlgorithm('weighted_round_robin')">
+                            <strong>Weighted Round Robin</strong>
+                            <small>Салмақпен бөлу (1:2:3)</small>
+                        </button>
+                        <button class="btn btn-algo" data-algo="least_connections" onclick="setAlgorithm('least_connections')">
+                            <strong>Least Connections</strong>
+                            <small>Ең аз бос емес түйінге</small>
+                        </button>
+                        <button class="btn btn-algo" data-algo="random" onclick="setAlgorithm('random')">
+                            <strong>Random</strong>
+                            <small>Кездейсоқ таңдау</small>
+                        </button>
+                        <button class="btn btn-algo" data-algo="ip_hash" onclick="setAlgorithm('ip_hash')">
+                            <strong>IP Hash</strong>
+                            <small>Сессияны бекіту (Sticky)</small>
+                        </button>
+                    </div>
+
+                    <div class="algo-explanation" id="algoExplanation">
+                        ℹ️ <strong>Round Robin:</strong> Әрбір жаңа келген сұраныс ретімен келесі жұмысшы серверге жіберіледі. Бірдей сипаттағы серверлер мен қысқа мерзімді сұраныстар үшін ең оңтайлы.
+                    </div>
+                </div>
+            </section>
+
+            <!-- 2. Жүктемелік тестілеу (Stress Test & Benchmark Suite) -->
+            <section class="card test-card">
+                <div class="card-header">
+                    <h2>🚀 Жүктемелік Тестілеу (Load Testing)</h2>
+                    <span class="tag live-tag">СЫНАҚ ОРТАЛЫҒЫ</span>
+                </div>
+                <div class="card-body">
+                    <p class="info-text">
+                        Кластерге параллель сұраныстар жіберіп, Load Balancer өткізу қабілетін (RPS) және кідірісін зерттеңіз.
+                    </p>
+                    <div class="test-controls">
+                        <div class="input-group">
+                            <label>Сұраныстар саны:</label>
+                            <input type="number" id="testReqCount" value="300" min="10" max="3000" step="50">
+                        </div>
+                        <div class="input-group">
+                            <label>Параллельділік (Concurrency):</label>
+                            <input type="number" id="testConcurrency" value="20" min="1" max="100">
+                        </div>
+                        <div class="input-group">
+                            <label>Жұмыс түрі:</label>
+                            <select id="testWorkloadType">
+                                <option value="light">Жеңіл I/O (10ms)</option>
+                                <option value="heavy_io">Ауыр I/O (80ms)</option>
+                                <option value="cpu">CPU есептеу (Crypto)</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="action-buttons">
+                        <button class="btn btn-primary" id="btnRunTest" onclick="startLoadTest()">
+                            ▶️ Жүктемені Іске Қосу
+                        </button>
+                        <button class="btn btn-secondary" onclick="resetMetrics()">
+                            🔄 Статистиканы Тазарту
+                        </button>
+                    </div>
+
+                    <!-- Сынақ прогресі мен нәтижесі -->
+                    <div class="test-progress-container" id="testProgressBox" style="display: none;">
+                        <div class="progress-bar-bg">
+                            <div class="progress-bar-fill" id="progressBar"></div>
+                        </div>
+                        <div class="progress-labels">
+                            <span id="progressText">Орындалуда: 0%</span>
+                            <span id="testRpsLive">0 RPS</span>
+                        </div>
+                    </div>
+
+                    <div class="benchmark-summary" id="benchmarkSummary" style="display: none;">
+                        <div class="bm-metric">
+                            <div class="bm-val" id="bmRps">0</div>
+                            <div class="bm-lbl">Өткізу қабілеті (RPS)</div>
+                        </div>
+                        <div class="bm-metric">
+                            <div class="bm-val" id="bmAvgLatency">0 ms</div>
+                            <div class="bm-lbl">Орташа кідіріс</div>
+                        </div>
+                        <div class="bm-metric">
+                            <div class="bm-val" id="bmSuccessRate">100%</div>
+                            <div class="bm-lbl">Сәтті орындалуы</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+
+        <!-- 3. Redis In-Memory Кэштеу және SQLite Тұрақты Дерекқоры (ACID) -->
+        <section class="card full-width">
+            <div class="card-header">
+                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <h2>⚡ Redis In-Memory Кэштеу және SQLite Тұрақты Дерекқоры</h2>
+                    <span class="tag live-tag" id="redisStatusBadge">REDIS ОНЛАЙН (6379)</span>
+                </div>
+                <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                    <button class="btn btn-primary" style="padding: 7px 14px; font-size: 13px;" onclick="warmupCache()">
+                        🔥 Кэшті қыздыру (Warmup)
+                    </button>
+                    <button class="btn btn-secondary" style="padding: 7px 14px; font-size: 13px;" onclick="flushCache()">
+                        🗑️ Кэшті тазарту (Flush)
+                    </button>
+                </div>
+            </div>
+            <div class="card-body">
+                <div class="cache-kpi-grid">
+                    <div class="cache-kpi-card">
+                        <div class="cache-kpi-title">Кэш тиімділігі (Hit Ratio)</div>
+                        <div class="cache-kpi-val" id="cacheHitRatioVal">0%</div>
+                        <div class="progress-bar-bg" style="margin-top: 8px; height: 6px;">
+                            <div class="progress-bar-fill" id="cacheHitRatioBar" style="width: 0%; background: #10b981;"></div>
+                        </div>
+                        <small style="color: var(--text-muted); font-size: 11px;">(Тауарлардың кэштен алыну үлесі)</small>
+                    </div>
+
+                    <div class="cache-kpi-card">
+                        <div class="cache-kpi-title">Cache HIT / MISS саны</div>
+                        <div class="cache-kpi-val" id="cacheHitMissVal">0 / 0</div>
+                        <div style="display: flex; gap: 12px; margin-top: 6px; font-size: 13px;">
+                            <span style="color: #10b981;">HIT: <strong id="cacheHitsCount">0</strong></span>
+                            <span style="color: #f59e0b;">MISS: <strong id="cacheMissesCount">0</strong></span>
+                        </div>
+                    </div>
+
+                    <div class="cache-kpi-card">
+                        <div class="cache-kpi-title">Кэштелген кілттер саны</div>
+                        <div class="cache-kpi-val" id="cachedKeysCount">0</div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">
+                            TTL: <strong>60 секунд</strong> | Invalidation: <strong>Авто</strong>
+                        </div>
+                    </div>
+
+                    <div class="cache-kpi-card">
+                        <div class="cache-kpi-title">Өнімділік үдеуі (Speedup)</div>
+                        <div class="cache-kpi-val" style="color: #38bdf8;" id="cacheSpeedupVal">~40x</div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">
+                            Redis (~0.5ms) vs SQL (~25ms)
+                        </div>
+                    </div>
+
+                    <div class="cache-kpi-card">
+                        <div class="cache-kpi-title">Дерекқордағы тапсырыстар (ACID)</div>
+                        <div class="cache-kpi-val" style="color: #a855f7;" id="dbOrdersCount">0</div>
+                        <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">
+                            Көлемі: <span id="dbSizeVal">0 KB</span> (highload_shop.db)
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 4. Сервер түйіндері және Chaos Engineering -->
+        <section class="card full-width">
+            <div class="card-header">
+                <h2>🖥️ Бұлттық Серверлер Пулы (Backend Nodes) және Chaos Engineering</h2>
+                <button class="btn btn-outline" onclick="resetAllChaos()">✅ Барлық серверлерді қалыпты режимге қайтару</button>
+            </div>
+            <div class="nodes-grid" id="nodesContainer">
+                <!-- Сервер карталары JavaScript арқылы динамикалық толтырылады -->
+            </div>
+        </section>
+
+        <!-- 4. Визуалды Графиктер мен Аналитика -->
+        <div class="charts-grid">
+            <div class="card">
+                <div class="card-header">
+                    <h2>📊 Сұраныстардың Серверлерге Бөліну Үлесі</h2>
+                </div>
+                <div class="chart-wrapper">
+                    <canvas id="distributionChart"></canvas>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header">
+                    <h2>📈 Әрбір Сервердің Орташа Кідірісі (Latency, ms)</h2>
+                </div>
+                <div class="chart-wrapper">
+                    <canvas id="latencyChart"></canvas>
+                </div>
+            </div>
+        </div>
+
+        <!-- Төменгі ақпарат -->
+        <footer class="footer">
+            <p>Жоба: «Бұлттық ортада жоғары жүктемелі веб-қосымшаның масштабталатын архитектурасын әзірлеу»</p>
+            <p>Технологиялар: Python, FastAPI, Asyncio, L7 Load Balancer, Nginx, Docker, Chart.js</p>
+        </footer>
+    </div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>

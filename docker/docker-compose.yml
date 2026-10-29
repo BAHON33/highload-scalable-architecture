@@ -1,0 +1,69 @@
+version: '3.8'
+
+services:
+  # Nginx L7 Load Balancer
+  load_balancer:
+    image: nginx:alpine
+    container_name: cloud_load_balancer
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - backend-1
+      - backend-2
+      - backend-3
+    networks:
+      - highload_net
+
+  # Сервер түйіні 1 (Alpha)
+  backend-1:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: backend_node_1
+    environment:
+      - SERVER_ID=Server-Alpha
+      - SERVER_PORT=8001
+      - SERVER_WEIGHT=1
+    ports:
+      - "8001:8001"
+    command: ["python", "app.py", "--id", "Server-Alpha", "--port", "8001", "--weight", "1"]
+    networks:
+      - highload_net
+
+  # Сервер түйіні 2 (Beta)
+  backend-2:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: backend_node_2
+    environment:
+      - SERVER_ID=Server-Beta
+      - SERVER_PORT=8002
+      - SERVER_WEIGHT=2
+    ports:
+      - "8002:8002"
+    command: ["python", "app.py", "--id", "Server-Beta", "--port", "8002", "--weight", "2"]
+    networks:
+      - highload_net
+
+  # Сервер түйіні 3 (Gamma)
+  backend-3:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: backend_node_3
+    environment:
+      - SERVER_ID=Server-Gamma
+      - SERVER_PORT=8003
+      - SERVER_WEIGHT=3
+    ports:
+      - "8003:8003"
+    command: ["python", "app.py", "--id", "Server-Gamma", "--port", "8003", "--weight", "3"]
+    networks:
+      - highload_net
+
+networks:
+  highload_net:
+    driver: bridge

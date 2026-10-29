@@ -1,0 +1,85 @@
+# Kubernetes Cloud Architecture Deployment Manifest
+# Бұлттық ортадағы (AWS EKS / GCP GKE) автоматты масштабталу архитектурасы
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: highload-backend-deployment
+  labels:
+    app: highload-backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: highload-backend
+  template:
+    metadata:
+      labels:
+        app: highload-backend
+    spec:
+      containers:
+      - name: backend-instance
+        image: highload-backend:latest
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8000
+        env:
+        - name: SERVER_PORT
+          value: "8000"
+        resources:
+          requests:
+            cpu: "100m"
+            memory: "128Mi"
+          limits:
+            cpu: "500m"
+            memory: "512Mi"
+        # Денсаулық тексеру тетіктері (Health probes)
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 3
+          periodSeconds: 5
+
+---
+# Kubernetes Service (Кластер ішінде жүктемені теңгергіш)
+apiVersion: v1
+kind: Service
+metadata:
+  name: highload-backend-service
+spec:
+  type: LoadBalancer
+  selector:
+    app: highload-backend
+  ports:
+  - protocol: TCP
+    port: 80
+    targetPort: 8000
+
+---
+# Автоматты масштабтау (Horizontal Pod Autoscaler - HPA)
+# CPU жүктемесі 70%-дан асқанда серверлер санын 3-тен 10-ға дейін көбейтеді
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: highload-backend-hpa
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: highload-backend-deployment
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+  - type: Resource
+    resource:
+      name: cpu
+      target:
+        type: Utilization
+        averageUtilization: 70
