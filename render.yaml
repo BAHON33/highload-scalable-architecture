@@ -1,11 +1,18 @@
+# Single-host demo only. This does not distribute replicas across cloud machines.
 services:
   - type: web
-    name: highload-scalable-cluster
+    name: cloudscale-lab-demo
     runtime: python
+    plan: free
     buildCommand: pip install -r backend/requirements.txt
-    startCommand: python start_cluster.py
+    startCommand: python start_cluster.py --no-browser
+    healthCheckPath: /ready
     envVars:
       - key: PYTHON_VERSION
-        value: 3.12.0
-      - key: PORT
-        value: 10000
+        value: 3.12.6
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: APP_ENV
+        value: production
+      - key: DB_PATH
+        value: /tmp/cloudscale-demo.db

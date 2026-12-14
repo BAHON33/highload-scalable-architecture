@@ -1,70 +1,46 @@
-"""
-High-Load Scalable Architecture - Smart Reverse Proxy & Load Balancer
-Жоғары жүктемелі кластер үшін ақылды жүктеме теңгергіші (L7 Load Balancer).
-Алгоритмдер: Round Robin, Weighted Round Robin, Least Connections, Random, IP Hash.
-Active Health Checks, Circuit Breaker, Auto-Failover, Real-time Metrics.
-"""
-
+"""CloudScale Lab: L7 proxy, load balancing and observable failure recovery."""
 import asyncio
-import itertools
+import hashlib
+import json
 import logging
 import os
 import random
 import sys
 import time
-from typing import Dict, List, Optional
+import uuid
+from collections import deque
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+from typing import Literal
 
-try:
-    if hasattr(sys.stdout, 'reconfigure'):
-        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
-    if hasattr(sys.stderr, 'reconfigure'):
-        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
-except Exception:
-    pass
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx
-from contextlib import asynccontextmanager
-from fastapi import FastAPI, Request, Response, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from security import ADMIN_TOKEN, require_admin, admin_headers, validate_environment
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
-logger = logging.getLogger("LoadBalancer")
+logger = logging.getLogger("cloudscale")
+logging.basicConfig(level=logging.INFO)
+ALGORITHMS = Literal["round_robin", "weighted_round_robin", "least_connections", "random", "ip_hash"]
+CURRENT_ALGORITHM = "round_robin"
+rr_index = 0
+client_http = None
+HEALTH_INTERVAL = float(os.getenv("HEALTH_INTERVAL", "2"))
+PROXY_TIMEOUT = float(os.getenv("PROXY_TIMEOUT", "10"))
+STATIC_DIR = Path(__file__).with_name("static")
+events = deque(maxlen=100)
+latencies = deque(maxlen=2000)
+system_stats = {"started_at": time.time(), "total_proxied_requests": 0,
+                "total_proxied_errors": 0, "upstream_attempts": 0,
+                "upstream_errors": 0, "failover_count": 0, "algorithm_changes": 0}
 
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global client_http
-    client_http = httpx.AsyncClient(
-        limits=httpx.Limits(max_keepalive_connections=200, max_connections=500),
-        timeout=10.0
-    )
-    hc_task = asyncio.create_task(health_check_daemon())
-    logger.info("Smart Load Balancer іске қосылды (Порт 8000)")
-    yield
-    hc_task.cancel()
-    if client_http:
-        await client_http.aclose()
-
-app = FastAPI(title="Smart Cloud Load Balancer", version="2.0.0", lifespan=lifespan)
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-# Сервер түйінінің класы
 class BackendNode:
-    def __init__(self, name: str, url: str, weight: int = 1):
-        self.name = name
-        self.url = url.rstrip("/")
-        self.weight = weight
+    def __init__(self, name, url, weight=1):
+        self.name, self.url, self.weight = name, url.rstrip("/"), weight
         self.current_weight = 0
-        self.is_healthy = True
+        self.is_healthy = False
         self.consecutive_fails = 0
         self.active_connections = 0
         self.total_requests = 0
@@ -74,392 +50,298 @@ class BackendNode:
         self.last_health_check = 0.0
 
     @property
-    def avg_latency_ms(self) -> float:
-        if self.total_requests == 0:
-            return 0.0
-        return round(self.total_latency_ms / self.total_requests, 2)
+    def avg_latency_ms(self):
+        return round(self.total_latency_ms / self.total_requests, 2) if self.total_requests else 0
 
     def to_dict(self):
-        return {
-            "name": self.name,
-            "url": self.url,
-            "weight": self.weight,
-            "is_healthy": self.is_healthy,
-            "active_connections": self.active_connections,
-            "total_requests": self.total_requests,
-            "total_errors": self.total_errors,
-            "last_latency_ms": round(self.last_latency_ms, 2),
-            "avg_latency_ms": self.avg_latency_ms,
-            "consecutive_fails": self.consecutive_fails
-        }
+        return {**vars(self), "avg_latency_ms": self.avg_latency_ms}
 
-# Серверлер пулы
-BACKENDS: List[BackendNode] = [
-    BackendNode(name="Server-1 (Alpha)", url="http://127.0.0.1:8001", weight=1),
-    BackendNode(name="Server-2 (Beta)", url="http://127.0.0.1:8002", weight=2),
-    BackendNode(name="Server-3 (Gamma)", url="http://127.0.0.1:8003", weight=3),
-]
 
-# Жүктемені бөлу алгоритмі
-CURRENT_ALGORITHM = "round_robin"  # round_robin, weighted_round_robin, least_connections, random, ip_hash
-rr_index = 0
-client_http: Optional[httpx.AsyncClient] = None
+def load_backends():
+    urls = os.getenv("BACKEND_URLS", "http://127.0.0.1:8001,http://127.0.0.1:8002,http://127.0.0.1:8003").split(",")
+    weights = os.getenv("BACKEND_WEIGHTS", ",".join(str(i + 1) for i in range(len(urls)))).split(",")
+    if len(urls) != len(weights) or any(int(w) < 1 for w in weights):
+        raise ValueError("BACKEND_WEIGHTS must contain one positive integer per backend")
+    return [BackendNode(f"Server-{i+1}", url.strip(), int(weights[i])) for i, url in enumerate(urls)]
 
-# Жүйелік глобалды статистика
-system_stats = {
-    "started_at": time.time(),
-    "total_proxied_requests": 0,
-    "total_proxied_errors": 0,
-    "failover_count": 0,
-    "algorithm_changes": 0,
-}
+BACKENDS = load_backends()
 
-class AlgorithmUpdate(BaseModel):
-    algorithm: str
+def set_health(node, healthy, reason):
+    if node.is_healthy != healthy:
+        events.appendleft({"timestamp": time.time(), "node": node.name,
+                           "status": "recovered" if healthy else "unavailable", "reason": reason})
+    node.is_healthy = healthy
 
-class ChaosTrigger(BaseModel):
-    server_index: int
-    status: str
-    extra_delay_s: float = 0.0
-    failure_rate: float = 0.0
-
-def get_healthy_backends() -> List[BackendNode]:
-    return [b for b in BACKENDS if b.is_healthy]
-
-def select_backend(client_ip: str = "127.0.0.1") -> BackendNode:
-    """
-    Таңдалған алгоритм бойынша белсенді серверді анықтау
-    """
-    healthy = get_healthy_backends()
-    if not healthy:
-        raise HTTPException(status_code=503, detail="Барлық серверлер істен шыққан (No healthy upstream)")
-
-    global rr_index
-
-    if CURRENT_ALGORITHM == "round_robin":
-        rr_index = (rr_index + 1) % len(healthy)
-        return healthy[rr_index]
-
-    elif CURRENT_ALGORITHM == "least_connections":
-        # Ең аз белсенді байланысы бар түйінді таңдау
-        return min(healthy, key=lambda b: (b.active_connections, b.total_requests))
-
-    elif CURRENT_ALGORITHM == "weighted_round_robin":
-        # Салмақталған Round Robin (Smooth Weighted Selection)
-        total_weight = sum(b.weight for b in healthy)
-        if total_weight == 0:
-            return healthy[0]
-        for b in healthy:
-            b.current_weight += b.weight
-        chosen = max(healthy, key=lambda b: b.current_weight)
-        chosen.current_weight -= total_weight
-        return chosen
-
-    elif CURRENT_ALGORITHM == "random":
-        return random.choice(healthy)
-
-    elif CURRENT_ALGORITHM == "ip_hash":
-        # Клиент IP мекенжайы бойынша хэштеу (Sticky Sessions)
-        hash_val = hash(client_ip)
-        return healthy[hash_val % len(healthy)]
-
-    else:
-        # Default fallback: Round Robin
-        rr_index = (rr_index + 1) % len(healthy)
-        return healthy[rr_index]
+async def check_node(node):
+    try:
+        response = await client_http.get(f"{node.url}/health", timeout=1.5)
+        response.raise_for_status()
+        node.consecutive_fails = 0
+        set_health(node, True, "health check passed")
+    except httpx.HTTPError:
+        node.consecutive_fails += 1
+        if node.consecutive_fails >= 2:
+            set_health(node, False, "health check failed")
+    node.last_health_check = time.time()
 
 async def health_check_daemon():
-    """
-    Фондық денсаулық тексеру циклі (Active Health Check).
-    Әрбір 2 секунд сайын барлық түйіндерді тексереді.
-    """
     while True:
+        await asyncio.gather(*(check_node(node) for node in BACKENDS))
+        await asyncio.sleep(HEALTH_INTERVAL)
+
+@asynccontextmanager
+async def lifespan(app):
+    global client_http
+    validate_environment()
+    client_http = httpx.AsyncClient(limits=httpx.Limits(max_connections=500, max_keepalive_connections=100),
+                                    timeout=PROXY_TIMEOUT, trust_env=False)
+    await asyncio.gather(*(check_node(node) for node in BACKENDS))
+    task = asyncio.create_task(health_check_daemon())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+        await client_http.aclose()
+
+app = FastAPI(title="CloudScale Lab", version="3.0.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+@app.middleware("http")
+async def control_security(request, call_next):
+    path = request.url.path
+    protected = path.startswith("/lb/") and request.method != "GET"
+    protected |= path.startswith(("/api/chaos", "/api/cache/"))
+    protected |= path == "/api/orders" and request.method == "GET"
+    if protected:
         try:
-            for node in BACKENDS:
-                start_t = time.time()
-                try:
-                    async with httpx.AsyncClient(timeout=1.5) as check_client:
-                        resp = await check_client.get(f"{node.url}/health")
-                        if resp.status_code == 200:
-                            node.last_latency_ms = (time.time() - start_t) * 1000.0
-                            if not node.is_healthy:
-                                logger.info(f"🟢 [Health Check] {node.name} қайта іске қосылды (RECOVERED)!")
-                            node.is_healthy = True
-                            node.consecutive_fails = 0
-                        else:
-                            node.consecutive_fails += 1
-                            if node.consecutive_fails >= 2:
-                                if node.is_healthy:
-                                    logger.warning(f"🔴 [Health Check] {node.name} істен шықты (HTTP {resp.status_code})")
-                                node.is_healthy = False
-                except Exception as ex:
-                    node.consecutive_fails += 1
-                    if node.consecutive_fails >= 2:
-                        if node.is_healthy:
-                            logger.warning(f"🔴 [Health Check] {node.name} байланыс жоқ: {ex}")
-                        node.is_healthy = False
-                node.last_health_check = time.time()
-        except Exception as loop_ex:
-            logger.error(f"Health check error: {loop_ex}")
+            require_admin(request)
+        except HTTPException as exc:
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
-        await asyncio.sleep(2.0)
-
-# Статикалық басқару панелін (Dashboard) тіркеу
-STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
-if os.path.exists(STATIC_DIR):
-    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+@app.get("/")
+@app.get("/shop")
+async def shop():
+    return FileResponse(STATIC_DIR / "shop.html")
 
 @app.get("/dashboard")
 @app.get("/admin")
-async def serve_dashboard():
-    index_file = os.path.join(STATIC_DIR, "index.html")
-    if os.path.exists(index_file):
-        return FileResponse(index_file)
-    return JSONResponse({"status": "Dashboard files not found"})
+async def dashboard():
+    return FileResponse(STATIC_DIR / "index.html")
 
-@app.get("/shop")
-@app.get("/")
-async def serve_shop():
-    shop_file = os.path.join(STATIC_DIR, "shop.html")
-    if os.path.exists(shop_file):
-        return FileResponse(shop_file)
-    # fallback егер shop.html болмаса
-    index_file = os.path.join(STATIC_DIR, "index.html")
-    return FileResponse(index_file)
+@app.get("/health")
+async def health():
+    # Liveness of the LB process, independent of the backend pool.
+    return {"status": "alive", "project": "CloudScale Lab"}
 
-# Load Balancer басқару және мониторинг API
-@app.get("/lb/stats")
-async def get_lb_stats():
-    """Load Balancer-дің толық жағдайы мен метрикалары (Redis & DB деректерімен)"""
-    healthy = get_healthy_backends()
-    healthy_count = len(healthy)
+@app.get("/ready")
+async def ready():
+    healthy = len(get_healthy_backends())
+    return JSONResponse({"healthy_backends": healthy}, status_code=200 if healthy else 503)
 
-    cache_db_info = {
-        "cache": {"status": "inactive", "hits": 0, "misses": 0, "hit_ratio_percent": 0.0, "cached_keys_count": 0},
-        "database": {"engine": "SQLite 3", "size_kb": 0, "total_orders": 0, "total_products": 0}
-    }
-    if healthy:
-        try:
-            async with httpx.AsyncClient(timeout=1.0) as cl:
-                r = await cl.get(f"{healthy[0].url}/api/cache/stats")
-                if r.status_code == 200:
-                    data = r.json()
-                    cache_db_info["cache"] = data.get("cache", cache_db_info["cache"])
-                    cache_db_info["database"] = data.get("database", cache_db_info["database"])
-        except Exception:
-            pass
+def get_healthy_backends():
+    return [node for node in BACKENDS if node.is_healthy]
 
-    return {
-        "algorithm": CURRENT_ALGORITHM,
-        "total_backends": len(BACKENDS),
-        "healthy_backends": healthy_count,
-        "backends": [b.to_dict() for b in BACKENDS],
-        "system_stats": system_stats,
-        "uptime_seconds": round(time.time() - system_stats["started_at"], 1),
-        "cache": cache_db_info["cache"],
-        "database": cache_db_info["database"]
-    }
-
-@app.post("/lb/cache/flush")
-async def flush_cluster_cache():
-    """Redis кэшін толық тазарту"""
-    healthy = get_healthy_backends()
+def select_backend(client_ip="127.0.0.1", excluded=None):
+    global rr_index
+    healthy = [n for n in get_healthy_backends() if n.url not in (excluded or set())]
     if not healthy:
-        raise HTTPException(status_code=503, detail="Белсенді серверлер жоқ")
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as cl:
-            await cl.post(f"{healthy[0].url}/api/cache/flush")
-        return {"status": "flushed", "message": "Redis кэші сәтті тазартылды"}
-    except Exception as ex:
-        raise HTTPException(status_code=500, detail=str(ex))
+        raise HTTPException(503, "Нет доступных backend-серверов")
+    if CURRENT_ALGORITHM == "least_connections":
+        return min(healthy, key=lambda n: (n.active_connections, n.total_requests))
+    if CURRENT_ALGORITHM == "weighted_round_robin":
+        for node in healthy:
+            node.current_weight += node.weight
+        node = max(healthy, key=lambda n: n.current_weight)
+        node.current_weight -= sum(n.weight for n in healthy)
+        return node
+    if CURRENT_ALGORITHM == "random":
+        return random.choice(healthy)
+    if CURRENT_ALGORITHM == "ip_hash":
+        digest = int.from_bytes(hashlib.sha256(client_ip.encode()).digest()[:8], "big")
+        return healthy[digest % len(healthy)]
+    node = healthy[rr_index % len(healthy)]
+    rr_index += 1
+    return node
 
-@app.post("/lb/cache/warmup")
-async def warmup_cluster_cache():
-    """Redis кэшін алдын ала қыздыру (Warmup)"""
-    categories = ["all", "laptops", "smartphones", "accessories", "watches"]
-    results = {}
-    async with httpx.AsyncClient(timeout=5.0) as cl:
-        for cat in categories:
-            try:
-                resp = await cl.get(f"http://127.0.0.1:8000/api/products?category={cat}")
-                results[cat] = resp.json().get("source", "UNKNOWN")
-            except Exception as e:
-                results[cat] = f"Error: {e}"
-    return {"status": "warmed_up", "results": results}
+class AlgorithmUpdate(BaseModel):
+    algorithm: ALGORITHMS
+
+class ChaosTrigger(BaseModel):
+    server_index: int = Field(ge=0)
+    status: Literal["normal", "slow", "failing", "dead"]
+    extra_delay_s: float = Field(default=0, ge=0, le=5)
+    failure_rate: float = Field(default=0, ge=0, le=1)
+
+async def backend_json(node, path, method="GET", payload=None):
+    try:
+        response = await client_http.request(method, f"{node.url}{path}", json=payload,
+                                             headers=admin_headers(), timeout=3)
+        response.raise_for_status()
+        return response.json()
+    except httpx.HTTPError:
+        raise HTTPException(503, f"{node.name}: служебный запрос недоступен")
+
+@app.get("/lb/stats")
+async def stats():
+    healthy = get_healthy_backends()
+    snapshots = await asyncio.gather(*(backend_json(n, "/api/cache/stats") for n in healthy), return_exceptions=True)
+    snapshots = [s for s in snapshots if isinstance(s, dict)]
+    cache = {"status": "unavailable", "implementation": "unknown", "hits": 0, "misses": 0,
+             "hit_ratio_percent": 0, "cached_keys_count": 0}
+    database = {"engine": "unavailable", "size_kb": 0}
+    if snapshots:
+        cache = dict(snapshots[0]["cache"])
+        for field in ("hits", "misses", "total_requests"):
+            cache[field] = sum(s["cache"].get(field, 0) for s in snapshots)
+        total = cache["hits"] + cache["misses"]
+        cache["hit_ratio_percent"] = round(100 * cache["hits"] / total, 1) if total else 0
+        cache["scope"] = "currently healthy nodes, since each process started"
+        database = snapshots[0]["database"]
+    ordered = sorted(latencies)
+    p95 = ordered[min(len(ordered)-1, int((len(ordered)-1)*0.95))] if ordered else 0
+    return {"algorithm": CURRENT_ALGORITHM, "total_backends": len(BACKENDS), "healthy_backends": len(healthy),
+            "backends": [n.to_dict() for n in BACKENDS], "system_stats": dict(system_stats),
+            "uptime_seconds": round(time.time()-system_stats["started_at"], 1),
+            "cache": cache, "database": database, "events": list(events),
+            "recent_p95_ms": round(p95, 2), "admin_auth_required": bool(ADMIN_TOKEN)}
 
 @app.post("/lb/algorithm")
-async def set_algorithm(payload: AlgorithmUpdate):
-    """Балансировка алгоритмін өзгерту"""
-    valid = ["round_robin", "weighted_round_robin", "least_connections", "random", "ip_hash"]
-    if payload.algorithm not in valid:
-        raise HTTPException(status_code=400, detail=f"Қате алгоритм. Рұқсат етілген: {valid}")
-    
-    global CURRENT_ALGORITHM
-    CURRENT_ALGORITHM = payload.algorithm
+async def algorithm(payload: AlgorithmUpdate):
+    global CURRENT_ALGORITHM, rr_index
+    CURRENT_ALGORITHM, rr_index = payload.algorithm, 0
+    for node in BACKENDS:
+        node.current_weight = 0
     system_stats["algorithm_changes"] += 1
-    logger.info(f"🔄 Балансировка алгоритмі ауыстырылды: {CURRENT_ALGORITHM}")
     return {"status": "ok", "algorithm": CURRENT_ALGORITHM}
 
 @app.post("/lb/chaos")
-async def trigger_chaos(payload: ChaosTrigger):
-    """Серверлерде апаттық жағдайды модельдеу (Chaos Engineering)"""
-    if payload.server_index < 0 or payload.server_index >= len(BACKENDS):
-        raise HTTPException(status_code=400, detail="Сервер индексі табылмады")
-    
-    target_node = BACKENDS[payload.server_index]
-    try:
-        async with httpx.AsyncClient(timeout=3.0) as cl:
-            resp = await cl.post(
-                f"{target_node.url}/api/chaos",
-                json={
-                    "status": payload.status,
-                    "extra_delay_s": payload.extra_delay_s,
-                    "failure_rate": payload.failure_rate
-                }
-            )
-            # Балансировщикте сервердің денсаулық күйін лезде жаңарту
-            if payload.status == "dead":
-                target_node.is_healthy = False
-            elif payload.status in ("normal", "slow"):
-                target_node.is_healthy = True
-                target_node.consecutive_fails = 0
-            return resp.json()
-    except Exception as ex:
-        # Егер серверге қосылу тікелей сәтсіз болса (мысалы өшірілсе)
-        target_node.is_healthy = False
-        return {"status": "failed_to_reach", "detail": str(ex)}
+async def chaos(payload: ChaosTrigger):
+    if payload.server_index >= len(BACKENDS):
+        raise HTTPException(400, "Некорректный индекс сервера")
+    node = BACKENDS[payload.server_index]
+    result = await backend_json(node, "/api/chaos", "POST", payload.model_dump(exclude={"server_index"}))
+    # This is an announced, simulated outage, distinct from killing a process.
+    set_health(node, payload.status != "dead", "announced chaos simulation")
+    return result
 
 @app.post("/lb/chaos/reset_all")
-async def reset_all_chaos():
-    """Барлық серверлерді қалыпты режимге қайтару"""
-    for node in BACKENDS:
-        try:
-            async with httpx.AsyncClient(timeout=2.0) as cl:
-                await cl.post(f"{node.url}/api/chaos/reset")
-        except Exception:
-            pass
-        node.is_healthy = True
-        node.consecutive_fails = 0
-    return {"status": "all_reset", "healthy_backends": len(BACKENDS)}
+async def reset_all():
+    results = await asyncio.gather(*(backend_json(n, "/api/chaos/reset", "POST") for n in BACKENDS), return_exceptions=True)
+    for node, result in zip(BACKENDS, results):
+        set_health(node, isinstance(result, dict), "chaos reset response")
+        if isinstance(result, dict):
+            node.consecutive_fails = 0
+    count = len(get_healthy_backends())
+    return {"status": "all_reset" if count == len(BACKENDS) else "partial_reset", "healthy_backends": count}
+
+@app.post("/lb/cache/flush")
+async def flush():
+    return await backend_json(select_backend(), "/api/cache/flush", "POST")
+
+@app.post("/lb/cache/warmup")
+async def warmup():
+    results = {}
+    for category in ("all", "laptops", "smartphones", "accessories", "watches"):
+        result = await backend_json(select_backend(), f"/api/products?category={category}")
+        results[category] = result["source"]
+    return {"status": "warmed_up", "results": results}
 
 @app.post("/lb/metrics/reset")
 async def reset_metrics():
-    """Барлық есептегіштер мен метрикаларды нөлдеу"""
-    system_stats["total_proxied_requests"] = 0
-    system_stats["total_proxied_errors"] = 0
-    system_stats["failover_count"] = 0
+    if any(n.active_connections for n in BACKENDS):
+        raise HTTPException(409, "Дождитесь окончания текущих запросов")
+    for field in ("total_proxied_requests", "total_proxied_errors", "upstream_attempts", "upstream_errors", "failover_count"):
+        system_stats[field] = 0
     for node in BACKENDS:
-        node.total_requests = 0
-        node.total_errors = 0
-        node.total_latency_ms = 0.0
-        node.last_latency_ms = 0.0
+        node.total_requests = node.total_errors = 0
+        node.total_latency_ms = node.last_latency_ms = 0
+    latencies.clear()
     return {"status": "metrics_reset"}
 
-# Proxy Handler: Барлық басқа HTTP сұраныстарды таңдалған серверге бағыттау
+HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+              "te", "trailer", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
+
+def clean_headers(headers):
+    blocked = HOP_BY_HOP | {s.strip().lower() for s in headers.get("connection", "").split(",")}
+    return {k: v for k, v in headers.items() if k.lower() not in blocked}
+
 @app.api_route("/{path:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"])
 async def proxy_request(request: Request, path: str):
-    # Егер түбірлік сұраныс болса, интернет-дүкенді ашу
-    if path in ("", "shop") and request.method == "GET":
-        shop_file = os.path.join(STATIC_DIR, "shop.html")
-        if os.path.exists(shop_file):
-            return FileResponse(shop_file)
-        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
-
-    # Егер әкімшілік панель сұралса
-    if path in ("dashboard", "admin") and request.method == "GET":
-        return FileResponse(os.path.join(STATIC_DIR, "index.html"))
-
+    if path.startswith(("lb/", "static/")):
+        raise HTTPException(404, "Маршрут не найден")
+    request_id = uuid.uuid4().hex
     client_ip = request.client.host if request.client else "127.0.0.1"
-    
-    # Түйінді таңдау және Failover қолдану
-    max_attempts = len(BACKENDS)
-    attempt = 0
-    last_error = None
-
-    while attempt < max_attempts:
-        attempt += 1
-        try:
-            node = select_backend(client_ip)
-        except HTTPException as ex:
-            raise ex
-
-        node.active_connections += 1
-        node.total_requests += 1
-        system_stats["total_proxied_requests"] += 1
-
-        target_url = f"{node.url}/{path}"
-        if request.url.query:
-            target_url += f"?{request.url.query}"
-
-        start_time = time.time()
-        try:
-            # Түпнұсқа сұраныс деректерін оқу және hop-by-hop тазалау
-            body = await request.body()
-            HOP_BY_HOP = {
-                "connection", "keep-alive", "proxy-authenticate", 
-                "proxy-authorization", "te", "trailers", "transfer-encoding", 
-                "upgrade", "host", "content-length"
-            }
-            fwd_headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP}
-            fwd_headers["x-forwarded-for"] = client_ip
-            fwd_headers["x-load-balanced-by"] = "Smart-Cloud-LB"
-
-            resp = await client_http.request(
-                method=request.method,
-                url=target_url,
-                headers=fwd_headers,
-                content=body if body else None,
-                timeout=10.0
-            )
-
-            latency = (time.time() - start_time) * 1000.0
-            node.total_latency_ms += latency
-            node.last_latency_ms = latency
-
-            # Егер сервер 502/503 қайтарса, келесі сау түйінге failover жасау
-            if resp.status_code in (502, 503, 504) and attempt < max_attempts:
+    # Non-idempotent writes are NEVER replayed automatically, even with a key.
+    # The client may explicitly retry an order with the same persistent key.
+    max_attempts = len(BACKENDS) if request.method in {"GET", "HEAD", "OPTIONS"} else 1
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > 1_048_576:
+            raise HTTPException(413, "Слишком большой запрос")
+    body = bytes(body)
+    headers = clean_headers(request.headers)
+    headers.update({"x-forwarded-for": client_ip, "x-request-id": request_id, "accept-encoding": "identity"})
+    system_stats["total_proxied_requests"] += 1
+    excluded = set()
+    started = time.perf_counter()
+    final_status = 502
+    try:
+        for attempt in range(max_attempts):
+            node = select_backend(client_ip, excluded)
+            excluded.add(node.url)
+            node.active_connections += 1
+            node.total_requests += 1
+            system_stats["upstream_attempts"] += 1
+            node_start = time.perf_counter()
+            try:
+                url = f"{node.url}/{path}"
+                if request.url.query:
+                    url += "?" + request.url.query
+                upstream = await client_http.request(request.method, url, content=body, headers=headers)
+                if upstream.status_code >= 500:
+                    node.total_errors += 1
+                    system_stats["upstream_errors"] += 1
+                if upstream.status_code in {502, 503, 504}:
+                    set_health(node, False, f"upstream HTTP {upstream.status_code}")
+                    if attempt + 1 < max_attempts and get_healthy_backends():
+                        system_stats["failover_count"] += 1
+                        continue
+                response_headers = clean_headers(upstream.headers)
+                # httpx has already decompressed response bytes, if applicable.
+                response_headers.pop("content-encoding", None)
+                response_headers.update({"x-handled-by-node": node.name, "x-request-id": request_id,
+                                         "x-node-latency-ms": str(round((time.perf_counter()-node_start)*1000, 2))})
+                final_status = upstream.status_code
+                return Response(upstream.content, status_code=final_status, headers=response_headers)
+            except httpx.RequestError:
                 node.total_errors += 1
-                node.consecutive_fails += 1
-                node.is_healthy = False
-                system_stats["failover_count"] += 1
-                logger.warning(f"⚠️ [Failover] {node.name} HTTP {resp.status_code} қайтарды. Басқа сау түйінге қайта бағытталуда...")
-                continue
-
-            # Жауап дайындау
-            response_headers = dict(resp.headers)
-            response_headers["x-handled-by-node"] = node.name
-            response_headers["x-node-latency-ms"] = str(round(latency, 2))
-
-            return Response(
-                content=resp.content,
-                status_code=resp.status_code,
-                headers=response_headers,
-                media_type=resp.headers.get("content-type")
-            )
-
-        except (httpx.ConnectError, httpx.TimeoutException, httpx.RemoteProtocolError) as ex:
-            # Circuit breaker & Auto-failover:
-            node.total_errors += 1
-            node.consecutive_fails += 1
-            node.is_healthy = False
-            system_stats["failover_count"] += 1
+                system_stats["upstream_errors"] += 1
+                set_health(node, False, "transport error")
+                if attempt + 1 < max_attempts and get_healthy_backends():
+                    system_stats["failover_count"] += 1
+                    continue
+                raise HTTPException(502, "Ответ сервера не получен. Для заказа повторите запрос с тем же Idempotency-Key.")
+            finally:
+                node.last_latency_ms = (time.perf_counter()-node_start)*1000
+                node.total_latency_ms += node.last_latency_ms
+                node.active_connections -= 1
+        raise HTTPException(502, "Backend-серверы недоступны")
+    except HTTPException as exc:
+        final_status = exc.status_code
+        raise
+    finally:
+        if final_status >= 400:
             system_stats["total_proxied_errors"] += 1
-            last_error = ex
-            logger.warning(f"⚠️ [Failover] {node.name} сәтсіз болды. Басқа серверге қайта бағытталуда...")
-            # Келесі түйінге әрекет жасалады
-            continue
-
-        finally:
-            node.active_connections = max(0, node.active_connections - 1)
-
-    raise HTTPException(status_code=502, detail=f"Барлық серверлер қолжетімсіз (Bad Gateway): {last_error}")
-
-def main():
-    import uvicorn
-    port = int(os.getenv("PORT", "8000"))
-    print(f"🚀 [Smart Load Balancer] Басталуда: http://127.0.0.1:{port}")
-    print(f"📊 Басқару панелі (Dashboard): http://127.0.0.1:{port}/dashboard")
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
+        latencies.append((time.perf_counter()-started)*1000)
 
 if __name__ == "__main__":
-    main()
+    import uvicorn
+    uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=int(os.getenv("PORT", "8000")), log_level="warning")

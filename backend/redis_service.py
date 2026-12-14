@@ -46,9 +46,9 @@ def main():
             time.sleep(10)
     else:
         print(f"[*] ⚡ Жеке Redis TCP қызметі басталуда: {REDIS_HOST}:{REDIS_PORT}")
-        print("[*] Толық Redis RESP протоколы, TTL мерзімдері және In-Memory индекстері қолданылады.")
+        print("[*] Демо эмулятор: fakeredis TCP, нақты Redis сервері емес.")
         server = fakeredis.TcpFakeServer((REDIS_HOST, REDIS_PORT))
-        print(f"[*] 🚀 [Redis Service Ready] http://{REDIS_HOST}:{REDIS_PORT}")
+        print(f"[*] 🚀 [Redis Service Ready] redis://{REDIS_HOST}:{REDIS_PORT}")
         try:
             server.serve_forever()
         except KeyboardInterrupt:

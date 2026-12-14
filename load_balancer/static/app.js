@@ -82,13 +82,24 @@ async function fetchStats() {
         if (!res.ok) return;
         const data = await res.json();
 
+        document.getElementById("liveMetrics").textContent =
+            `Client errors: ${data.system_stats.total_proxied_errors} · Upstream attempts: ${data.system_stats.upstream_attempts} · Failovers: ${data.system_stats.failover_count} · Recent p95: ${data.recent_p95_ms} ms`;
+        const eventBox = document.getElementById("clusterEvents");
+        eventBox.replaceChildren();
+        (data.events || []).slice(0, 5).forEach(event => {
+            const line = document.createElement("p");
+            line.textContent = `${new Date(event.timestamp * 1000).toLocaleTimeString()} · ${event.node} · ${event.status} · ${event.reason}`;
+            eventBox.appendChild(line);
+        });
         // Негізгі индикаторларды жаңарту
         currentAlgorithm = data.algorithm;
+        document.querySelectorAll("[data-algo]").forEach(button => button.classList.toggle("active", button.dataset.algo === currentAlgorithm));
+        document.getElementById("algoExplanation").innerHTML = ALGO_DESCRIPTIONS[currentAlgorithm] || "";
         document.getElementById("currentAlgoBadge").innerText = currentAlgorithm.toUpperCase();
         document.getElementById("globalTotalReqs").innerText = data.system_stats.total_proxied_requests;
         
         const clusterStatusText = document.getElementById("clusterStatusText");
-        clusterStatusText.innerText = `ОНЛАЙН (${data.healthy_backends}/${data.total_backends})`;
+        clusterStatusText.innerText = `${data.healthy_backends === 0 ? "OFFLINE" : data.healthy_backends < data.total_backends ? "DEGRADED" : "ONLINE"} (${data.healthy_backends}/${data.total_backends})`;
         clusterStatusText.className = data.healthy_backends === data.total_backends ? "value active" : "value warning";
 
         // Түйіндерді көрсету
@@ -127,13 +138,14 @@ async function fetchStats() {
 
             const redisBadge = document.getElementById("redisStatusBadge");
             if (redisBadge) {
-                redisBadge.innerText = (data.cache.status === "connected" || data.cache.status === "fallback")
-                    ? "REDIS ОНЛАЙН (6379)"
-                    : "REDIS ДАЙЫН";
+                redisBadge.innerText = data.cache.status === "connected"
+                    ? `${data.cache.implementation || "Redis"} ONLINE`
+                    : "CACHE UNAVAILABLE · DB fallback";
             }
         }
 
         if (data.database) {
+            document.querySelectorAll("[data-db-engine]").forEach(el => el.textContent = data.database.engine);
             const ordersEl = document.getElementById("dbOrdersCount");
             if (ordersEl) ordersEl.innerText = data.database.total_orders || 0;
             const sizeEl = document.getElementById("dbSizeVal");
@@ -249,6 +261,7 @@ async function setChaos(serverIndex, status) {
                 failure_rate: status === 'failing' ? 0.7 : 0.0
             })
         });
+        if (!res.ok) throw new Error("Chaos request rejected: " + res.status);
         const nodeName = `Server-${serverIndex + 1}`;
         if (status === 'dead') {
             showToast(`⚠️ ${nodeName} өшірілді (DEAD / 503)`, false);
@@ -294,8 +307,8 @@ async function startLoadTest() {
 
     isLoadTesting = true;
 
-    const totalRequests = parseInt(document.getElementById("testReqCount").value) || 200;
-    const concurrency = parseInt(document.getElementById("testConcurrency").value) || 15;
+    const totalRequests = Math.max(1, Math.min(3000, parseInt(document.getElementById("testReqCount").value) || 200));
+    const concurrency = Math.max(1, Math.min(100, parseInt(document.getElementById("testConcurrency").value) || 15));
     const workloadType = document.getElementById("testWorkloadType").value;
 
     const btn = document.getElementById("btnRunTest");
@@ -331,7 +344,8 @@ async function startLoadTest() {
             const reqId = ++currentIndex;
             const reqStart = performance.now();
             try {
-                const res = await fetch(`/api/work?delay=${delay}&cpu_intensity=${cpu}&request_id=${reqId}`);
+                const res = await fetch(`/api/work?delay=${delay}&cpu_intensity=${cpu}&request_id=${reqId}`, { signal: AbortSignal.timeout(15000) });
+                await res.arrayBuffer();
                 if (res.ok) {
                     successful++;
                 } else {
@@ -365,7 +379,7 @@ async function startLoadTest() {
     await Promise.all(workers);
 
     const totalElapsedSec = (performance.now() - startTime) / 1000;
-    const finalRps = (completed / totalElapsedSec).toFixed(1);
+    const finalRps = (successful / totalElapsedSec).toFixed(1);
     const avgLatency = (latencies.reduce((a, b) => a + b, 0) / latencies.length).toFixed(1);
     const successRate = ((successful / completed) * 100).toFixed(1);
 

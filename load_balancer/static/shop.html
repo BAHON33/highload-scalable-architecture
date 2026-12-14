@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>CloudTech Store - Жоғары жүктемелі бұлттық интернет-дүкен</title>
+    <title>CloudScale Store - Жоғары жүктемелі бұлттық интернет-дүкен</title>
     <link rel="stylesheet" href="/static/shop.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -31,7 +31,7 @@
         <div class="nav-container">
             <a href="/" class="brand-logo">
                 <span class="logo-icon">⚡</span>
-                <span class="logo-title">CloudTech</span>
+                <span class="logo-title">CloudScale</span>
                 <span class="logo-sub">Store</span>
             </a>
 
@@ -60,14 +60,14 @@
     <!-- Hero Бөлімі -->
     <section class="hero-section">
         <div class="hero-content">
-            <span class="hero-badge">🚀 3-ТҮЙІНДІ ЖОҒАРЫ ЖҮКТЕМЕЛІ КЛАСТЕР + REDIS + SQLITE DB</span>
-            <h1>Премиум Электроника — 0-Кідіріспен Жылдам Тапсырыс</h1>
-            <p>Барлық тауарлар мен тапсырыстар бұлттық Load Balancer арқылы теңгерілген микросерверлер пулында сақталып, Redis In-Memory кэшінен лезде беріледі.</p>
+            <span class="hero-badge">🚀 CLOUDSCALE LAB · МАСШТАБТАЛАТЫН ВЕБ-ҚОСЫМША</span>
+            <h1>Бұлттық дүкен — бірнеше сервер, бір ортақ каталог</h1>
+            <p>Барлық тауарлар мен тапсырыстар бұлттық Load Balancer арқылы теңгерілген репликалар арасында өңделеді. Деректер ортақ базада сақталады; кэш қайталама оқылымдарды азайтады.</p>
             <div class="hero-tags">
-                <span>🛡️ 99.99% Uptime</span>
-                <span>⚡ Auto-Failover (Zero Downtime)</span>
-                <span>🏎️ Redis In-Memory (0.5ms)</span>
-                <span>🗄️ SQLite ACID Тұрақтылығы</span>
+                <span>🛡️ Health Checks</span>
+                <span>⚡ Failover тәжірибесі</span>
+                <span>🏎️ Cache-aside · TTL 60s</span>
+                <span>🗄️ Транзакциялық тапсырыстар</span>
             </div>
         </div>
     </section>
@@ -196,10 +196,11 @@
 
     <!-- Төменгі деректеме -->
     <footer class="footer">
-        <p>© 2026 CloudTech Store — Жоғары жүктемелі масштабталатын бұлттық веб-қосымша</p>
-        <p>L7 Load Balancer, Redis In-Memory, FastAPI Cluster, SQLite ACID DB, Docker & Kubernetes</p>
+        <p>© 2026 CloudScale Store — Жоғары жүктемелі масштабталатын бұлттық веб-қосымша</p>
+        <p>L7 Load Balancer · FastAPI · Redis / fakeredis · SQLite / PostgreSQL · Docker</p>
     </footer>
 
+    <script src="/static/auth.js"></script>
     <script src="/static/shop.js"></script>
 </body>
 </html>

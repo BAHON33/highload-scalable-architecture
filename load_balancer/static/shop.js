@@ -1,8 +1,11 @@
 // CloudTech E-Commerce Store Frontend Logic
 let allProducts = [];
+let catalogueController = null;
 let currentCategory = "all";
 let currentSort = "default";
 let cart = [];
+let pendingOrder = null;
+try { pendingOrder = JSON.parse(sessionStorage.getItem("cloudscale_pending_order") || "null"); } catch { sessionStorage.removeItem("cloudscale_pending_order"); }
 
 document.addEventListener("DOMContentLoaded", () => {
     loadCartFromStorage();
@@ -32,9 +35,9 @@ function saveCartToStorage() {
 // Тұтынушы деректерін сақтау/оқу
 function loadCustomerInfo() {
     try {
-        const name = localStorage.getItem("cloudtech_cust_name") || "Азамат Қасымов";
-        const phone = localStorage.getItem("cloudtech_cust_phone") || "+7 (707) 123-45-67";
-        const addr = localStorage.getItem("cloudtech_cust_addr") || "Алматы қ., Абай даңғылы 150";
+        const name = localStorage.getItem("cloudtech_cust_name") || "Емтихан демо";
+        const phone = localStorage.getItem("cloudtech_cust_phone") || "+7 000 000 00 00";
+        const addr = localStorage.getItem("cloudtech_cust_addr") || "Демо мекенжай";
 
         const nameInput = document.getElementById("custName");
         const phoneInput = document.getElementById("custPhone");
@@ -67,7 +70,9 @@ async function loadProducts(category = "all", search = "") {
         let url = `/api/products?category=${category}`;
         if (search) url += `&search=${encodeURIComponent(search)}`;
 
-        const res = await fetch(url);
+        if (catalogueController) catalogueController.abort();
+        catalogueController = new AbortController();
+        const res = await fetch(url, { signal: catalogueController.signal });
         const data = await res.json();
         const latency = Math.round(performance.now() - startTs);
 
@@ -102,7 +107,7 @@ async function loadProducts(category = "all", search = "") {
                 cacheTag.style.color = "#34d399";
                 cacheTag.style.border = "1px solid rgba(16, 185, 129, 0.4)";
             } else {
-                cacheTag.innerText = `🗄️ SQLITE DB (MISS ${queryTime})`;
+                cacheTag.innerText = `🗄️ ${data.source === "POSTGRESQL_DB" ? "POSTGRESQL" : "SQLITE"} (MISS ${queryTime})`;
                 cacheTag.style.background = "rgba(59, 130, 246, 0.2)";
                 cacheTag.style.color = "#60a5fa";
                 cacheTag.style.border = "1px solid rgba(59, 130, 246, 0.4)";
@@ -113,6 +118,7 @@ async function loadProducts(category = "all", search = "") {
         applySortAndRender();
 
     } catch (err) {
+        if (err.name === "AbortError") return;
         console.error("Тауарларды алу қатесі:", err);
         grid.innerHTML = `
             <div style="grid-column: 1/-1; text-align: center; padding: 40px; background: #1e293b; border-radius: 12px; border: 1px solid #334155;">
@@ -175,7 +181,7 @@ function renderProducts(products) {
 
         card.innerHTML = `
             <div class="product-img-wrapper">
-                <img src="${p.image}" alt="${p.title}" loading="lazy">
+                <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.title)}" loading="lazy" onerror="this.onerror=null;this.src='/static/product-placeholder.svg'">
                 <span class="product-stock-badge" ${stockBadgeClass}>${p.stock} дана қалды</span>
             </div>
             <div class="product-info">
@@ -183,8 +189,8 @@ function renderProducts(products) {
                     <span class="product-rating">★ ${p.rating} (${p.reviews})</span>
                     <span>${getCategoryName(p.category)}</span>
                 </div>
-                <h3 class="product-title">${p.title}</h3>
-                <p class="product-desc">${p.description}</p>
+                <h3 class="product-title">${escapeHtml(p.title)}</h3>
+                <p class="product-desc">${escapeHtml(p.description)}</p>
                 <div class="product-bottom">
                     <span class="product-price">${formatKZT(p.price)}</span>
                     <button class="btn-add-cart" onclick="addToCart(${p.id})">🛒 Себетке</button>
@@ -235,6 +241,7 @@ function addToCart(productId) {
     if (!prod) return;
 
     const existing = cart.find(c => c.id === productId);
+    if ((existing?.qty || 0) >= prod.stock) { showToast("Қоймада жеткілікті тауар жоқ"); return; }
     if (existing) {
         existing.qty += 1;
     } else {
@@ -292,7 +299,7 @@ function renderCartItems() {
         row.className = "cart-item";
         row.innerHTML = `
             <div style="flex: 1;">
-                <div class="ci-title" style="font-weight: 700; font-size: 14px;">${item.title}</div>
+                <div class="ci-title" style="font-weight: 700; font-size: 14px;">${escapeHtml(item.title)}</div>
                 <div class="ci-price" style="color: var(--text-secondary); font-size: 12px; margin-top: 4px;">
                     ${formatKZT(item.price)} × ${item.qty} = <strong style="color: white;">${formatKZT(itemTotal)}</strong>
                 </div>
@@ -314,6 +321,7 @@ function changeQty(productId, delta) {
     const item = cart.find(c => c.id === productId);
     if (!item) return;
 
+    if (delta > 0 && item.qty >= item.stock) return;
     item.qty += delta;
     if (item.qty <= 0) {
         cart = cart.filter(c => c.id !== productId);
@@ -342,7 +350,7 @@ async function submitOrder() {
     const phone = document.getElementById("custPhone").value.trim();
     const addr = document.getElementById("custAddr").value.trim();
 
-    if (!name || !phone) {
+    if (!name || !phone || !addr) {
         alert("Өтінеміз, аты-жөніңіз бен телефон нөміріңізді толтырыңыз!");
         return;
     }
@@ -360,20 +368,32 @@ async function submitOrder() {
             address: addr,
             items: cart.map(i => ({
                 product_id: i.id,
-                quantity: i.qty,
-                price: i.price
+                quantity: i.qty
             }))
         };
 
+        const serialized = JSON.stringify(payload);
+        if (pendingOrder && pendingOrder.payload !== serialized) {
+            alert("Алдыңғы тапсырыстың жауабы белгісіз. Алдымен сол тапсырысты қайта жіберіңіз немесе тарихын тексеріңіз.");
+            return;
+        }
+        if (!pendingOrder) {
+            pendingOrder = { key: crypto.randomUUID(), payload: serialized };
+            sessionStorage.setItem("cloudscale_pending_order", JSON.stringify(pendingOrder));
+        }
         const res = await fetch("/api/orders", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload)
+            headers: { "Content-Type": "application/json", "Idempotency-Key": pendingOrder.key },
+            body: serialized
         });
 
         const data = await res.json();
 
         if (!res.ok) {
+            if (res.status >= 400 && res.status < 500 && res.status !== 409) {
+                pendingOrder = null;
+                sessionStorage.removeItem("cloudscale_pending_order");
+            }
             alert("Тапсырыс қабылданбады: " + (data.detail || "Қате орын алды"));
             return;
         }
@@ -385,6 +405,8 @@ async function submitOrder() {
         document.getElementById("confirmedNode").innerText = `${handledBy} (Порт: ${data.server_port || 8000})`;
         document.getElementById("confirmedTotal").innerText = formatKZT(data.total_amount_kzt);
 
+        pendingOrder = null;
+        sessionStorage.removeItem("cloudscale_pending_order");
         // Себетті тазарту
         toggleCartModal();
         cart = [];
@@ -451,12 +473,12 @@ async function loadOrdersHistory() {
                 <div class="oh-header">
                     <div>
                         <span class="oh-id">#${ord.id}</span>
-                        <span style="font-size: 13px; color: white; margin-left: 8px;">${ord.customer_name}</span>
+                        <span style="font-size: 13px; color: white; margin-left: 8px;">${escapeHtml(ord.customer_name)}</span>
                     </div>
                     <span class="oh-date">${dateStr}</span>
                 </div>
                 <div style="font-size: 12px; color: var(--text-secondary);">
-                    📍 Мекенжай: ${ord.address || "Көрсетілмеген"} | 📞 ${ord.phone || ""}
+                    📍 Мекенжай: ${escapeHtml(ord.address || "Көрсетілмеген")} | 📞 ${escapeHtml(ord.phone || "")}
                 </div>
                 <div class="oh-body">
                     <div>
@@ -495,4 +517,10 @@ function showToast(msg) {
     toast.innerText = msg;
     document.body.appendChild(toast);
     setTimeout(() => toast.remove(), 2500);
+}
+
+function escapeHtml(value) {
+    const element = document.createElement("span");
+    element.textContent = String(value);
+    return element.innerHTML.replaceAll('"', "&quot;").replaceAll("'", "&#39;");
 }

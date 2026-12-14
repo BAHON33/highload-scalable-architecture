@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Бұлттық ортадағы масштабталатын архитектура және Load Balancer</title>
+    <title>CloudScale Lab — Мониторинг</title>
     <!-- Chart.js CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="/static/charts.js"></script>
     <link rel="stylesheet" href="/static/style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -18,20 +18,21 @@
             <div class="header-left">
                 <div class="logo-badge">
                     <span class="pulse-dot"></span>
-                    <span>CLOUD-LB CLUSTER</span>
+                    <span>CLOUDSCALE LAB</span>
                 </div>
                 <div>
-                    <h1>Жоғары жүктемелі веб-қосымшаның масштабталатын архитектурасы</h1>
+                    <h1>Бұлттық ортада жоғары жүктемелі веб-қосымшаның масштабталатын архитектурасын әзірлеу</h1>
                     <p class="subtitle">Reverse Proxy, Load Balancer (L7), Multi-Node Failover & Stress Testing зертханасы</p>
                 </div>
             </div>
             <div class="header-right">
+                <button class="btn" onclick="setAdminToken()">🔑 Admin token</button>
                 <a href="/shop" class="btn btn-primary" style="text-decoration: none; padding: 8px 14px; font-size: 13px;">
                     🛍️ Интернет-дүкен (Клиент)
                 </a>
                 <div class="stat-pill">
                     <span class="label">Кластер күйі:</span>
-                    <span class="value active" id="clusterStatusText">ОНЛАЙН (3/3)</span>
+                    <span class="value active" id="clusterStatusText">ТЕКСЕРІЛУДЕ</span>
                 </div>
                 <div class="stat-pill">
                     <span class="label">Жалпы сұраныстар:</span>
@@ -39,6 +40,12 @@
                 </div>
             </div>
         </header>
+        <section class="card" style="margin-bottom:20px;padding:20px">
+            <strong>Сұраныстар мен ақаулар</strong>
+            <p id="liveMetrics">Кластер көрсеткіштері жүктелуде…</p>
+            <div id="clusterEvents" aria-live="polite"></div>
+            <p class="info-text">Графиктер — прокси әрекеттері; жалпы сұраныстар — клиент операциялары. Кэш санағыштары қолжетімді түйіндерден жиналады. Процесс қайта іске қосылса, оның санағыштары нөлденеді.</p>
+        </section>
 
         <!-- Негізгі панель -->
         <div class="dashboard-grid">
@@ -152,7 +159,7 @@
         <section class="card full-width">
             <div class="card-header">
                 <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
-                    <h2>⚡ Redis In-Memory Кэштеу және SQLite Тұрақты Дерекқоры</h2>
+                    <h2>⚡ Кэш және <span data-db-engine>Дерекқор</span></h2>
                     <span class="tag live-tag" id="redisStatusBadge">REDIS ОНЛАЙН (6379)</span>
                 </div>
                 <div style="display: flex; gap: 10px; flex-wrap: wrap;">
@@ -194,9 +201,9 @@
 
                     <div class="cache-kpi-card">
                         <div class="cache-kpi-title">Өнімділік үдеуі (Speedup)</div>
-                        <div class="cache-kpi-val" style="color: #38bdf8;" id="cacheSpeedupVal">~40x</div>
+                        <div class="cache-kpi-val" style="color: #38bdf8;" id="cacheSpeedupVal">Өлшеу қажет</div>
                         <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">
-                            Redis (~0.5ms) vs SQL (~25ms)
+                            python tests/test_cache_benchmark.py
                         </div>
                     </div>
 
@@ -204,7 +211,7 @@
                         <div class="cache-kpi-title">Дерекқордағы тапсырыстар (ACID)</div>
                         <div class="cache-kpi-val" style="color: #a855f7;" id="dbOrdersCount">0</div>
                         <div style="font-size: 12px; color: var(--text-secondary); margin-top: 6px;">
-                            Көлемі: <span id="dbSizeVal">0 KB</span> (highload_shop.db)
+                            Көлемі: <span id="dbSizeVal">0 KB</span> (ортақ SQL деректері)
                         </div>
                     </div>
                 </div>
@@ -246,10 +253,11 @@
         <!-- Төменгі ақпарат -->
         <footer class="footer">
             <p>Жоба: «Бұлттық ортада жоғары жүктемелі веб-қосымшаның масштабталатын архитектурасын әзірлеу»</p>
-            <p>Технологиялар: Python, FastAPI, Asyncio, L7 Load Balancer, Nginx, Docker, Chart.js</p>
+            <p>Технологиялар: Python · FastAPI · Asyncio · L7 Load Balancer · PostgreSQL / SQLite · Redis · Docker</p>
         </footer>
     </div>
 
+    <script src="/static/auth.js"></script>
     <script src="/static/app.js"></script>
 </body>
 </html>

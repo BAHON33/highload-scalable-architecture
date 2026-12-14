@@ -11,6 +11,8 @@ import os
 import random
 import sys
 import time
+import uuid
+from typing import Literal
 from contextlib import asynccontextmanager
 
 try:
@@ -30,11 +32,13 @@ if CURRENT_DIR not in sys.path:
     sys.path.insert(0, CURRENT_DIR)
 
 import psutil
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response, Query, Header
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ConfigDict
 
-from database import init_db, get_products_from_db, create_order_in_db, get_db_stats, get_recent_orders_from_db
+from database import (init_db, close_db, get_catalog_version, IdempotencyConflict, get_products_from_db, create_order_in_db, get_db_stats, get_recent_orders_from_db)
+from security import require_admin, validate_environment
+from cache import close_cache
 from cache import (
     get_cached_products,
     set_cached_products,
@@ -51,14 +55,17 @@ SERVER_WEIGHT = int(os.getenv("SERVER_WEIGHT", "1"))
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Дерекқорды іске қосу және тексеру
+    validate_environment()
     await init_db()
-    print(f"[{SERVER_ID}] SQLite дерекқоры және Redis кэш модулі дайын.")
+    print(f"[{SERVER_ID}] SQL дерекқоры және кэш модулі дайын.")
     yield
+    await close_cache()
+    await close_db()
 
 app = FastAPI(
     title=f"High-Load Backend Instance [{SERVER_ID}]",
     description="Масштабталатын кластердегі жұмысшы микросервис түйіні",
-    version="2.0.0",
+    version="3.0.0",
     lifespan=lifespan
 )
 
@@ -66,7 +73,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -89,12 +96,19 @@ chaos_config = {
 }
 
 class ChaosRequest(BaseModel):
-    status: str
-    extra_delay_s: float = 0.0
-    failure_rate: float = 0.0
+    status: Literal["normal", "slow", "failing", "dead"]
+    extra_delay_s: float = Field(default=0, ge=0, le=5)
+    failure_rate: float = Field(default=0, ge=0, le=1)
 
 @app.middleware("http")
 async def track_connections(request: Request, call_next):
+    protected = request.url.path.startswith(("/api/chaos", "/api/cache/")) or request.url.path == "/api/orders" and request.method == "GET"
+    if protected:
+        try:
+            require_admin(request)
+        except HTTPException as exc:
+            from fastapi.responses import JSONResponse
+            return JSONResponse({"detail": exc.detail}, status_code=exc.status_code)
     metrics["active_connections"] += 1
     metrics["requests_total"] += 1
     start_ts = time.time()
@@ -167,9 +181,9 @@ async def get_server_info():
 
 @app.get("/api/work")
 async def process_work(
-    delay: float = 0.01,
-    cpu_intensity: int = 100,
-    request_id: str = "req-0"
+    delay: float = Query(default=0.01, ge=0, le=2),
+    cpu_intensity: int = Query(default=100, ge=0, le=2000),
+    request_id: str = Query(default="req-0", max_length=128)
 ):
     """
     Жоғары жүктемені симуляциялайтын негізгі бизнес-логика:
@@ -212,22 +226,23 @@ async def process_work(
 # ========================================================
 
 class OrderItem(BaseModel):
-    product_id: int
-    quantity: int
-    price: int
+    model_config = ConfigDict(extra="ignore")  # Legacy client price is ignored.
+    product_id: int = Field(gt=0, strict=True)
+    quantity: int = Field(gt=0, le=1000, strict=True)
 
 class OrderCreateRequest(BaseModel):
-    customer_name: str
-    phone: str
-    address: str
-    items: list[OrderItem]
+    model_config = ConfigDict(str_strip_whitespace=True)
+    customer_name: str = Field(min_length=2, max_length=120)
+    phone: str = Field(min_length=5, max_length=40)
+    address: str = Field(min_length=3, max_length=300)
+    items: list[OrderItem] = Field(min_length=1, max_length=100)
 
 @app.get("/api/products")
-async def get_products(category: str = None, search: str = None, response: Response = None):
+async def get_products(response: Response, category: str | None = Query(default=None, max_length=50), search: str | None = Query(default=None, max_length=200)):
     """
     Тауарлар каталогын алу (Redis Cache-Aside Pattern):
-    1. Егер Redis кэшінде болса -> Лезде қайтару (~0.5ms) [Cache HIT]
-    2. Егер кэште болмаса -> SQLite дерекқорынан алу (~25ms) [Cache MISS] және Redis-ке жазу
+    1. Нұсқаланған Redis кэшін тексеру [Cache HIT]
+    2. Кэште болмаса -> ортақ SQL дерекқорынан алу және кэшке жазу
     """
     if chaos_config["status"] == "dead":
         raise HTTPException(status_code=503, detail=f"{SERVER_ID} сервері тоқтатылған")
@@ -239,7 +254,8 @@ async def get_products(category: str = None, search: str = None, response: Respo
         await asyncio.sleep(chaos_config["extra_delay_s"])
 
     # 1. Redis Cache тексеру (Cache HIT)
-    cached_data = await get_cached_products(category, search)
+    catalog_version = await get_catalog_version()
+    cached_data = await get_cached_products(category, search, version=catalog_version)
     if cached_data is not None:
         op_time_ms = (time.time() - start_op) * 1000.0
         if response:
@@ -263,17 +279,17 @@ async def get_products(category: str = None, search: str = None, response: Respo
     db_products = await get_products_from_db(category, search)
     
     # 3. Redis кэшіне сақтау (TTL 60 секунд)
-    await set_cached_products(category, search, db_products, ttl=60)
+    await set_cached_products(category, search, db_products, ttl=60, version=catalog_version)
     
     op_time_ms = (time.time() - start_op) * 1000.0
     if response:
         response.headers["X-Cache"] = "MISS"
-        response.headers["X-Cache-Backend"] = "SQLite"
+        response.headers["X-Cache-Backend"] = "PostgreSQL" if os.getenv("DATABASE_URL") else "SQLite"
         response.headers["X-Query-Time-Ms"] = str(round(op_time_ms, 2))
 
     return {
         "status": "success",
-        "source": "SQLITE_DB",
+        "source": "POSTGRESQL_DB" if os.getenv("DATABASE_URL") else "SQLITE_DB",
         "cache_hit": False,
         "query_time_ms": round(op_time_ms, 2),
         "handled_by": SERVER_ID,
@@ -284,7 +300,7 @@ async def get_products(category: str = None, search: str = None, response: Respo
     }
 
 @app.post("/api/orders")
-async def create_order(payload: OrderCreateRequest):
+async def create_order(payload: OrderCreateRequest, idempotency_key: str | None = Header(default=None, min_length=8, max_length=128)):
     """
     Тапсырыс беру транзакциясын өңдеу:
     1. SQLite дерекқорына жазу және тауар қалдығын азайту (ACID)
@@ -296,7 +312,7 @@ async def create_order(payload: OrderCreateRequest):
     if chaos_config["extra_delay_s"] > 0:
         await asyncio.sleep(chaos_config["extra_delay_s"])
 
-    order_id = f"ORD-{int(time.time() * 1000) % 1000000}"
+    order_id = f"ORD-{uuid.uuid4().hex}"
     items_dicts = [item.model_dump() for item in payload.items]
 
     try:
@@ -308,23 +324,27 @@ async def create_order(payload: OrderCreateRequest):
             address=payload.address,
             items=items_dicts,
             processed_by=SERVER_ID,
-            server_port=SERVER_PORT
+            server_port=SERVER_PORT,
+            idempotency_key=idempotency_key
         )
 
         # Деректер өзгергендіктен, ескірген Redis кэшін тазарту
         evicted = await invalidate_products_cache()
         order_res["cache_invalidated"] = True
+        order_res["invalidation_strategy"] = "transactional_catalog_version"
         order_res["evicted_keys_count"] = evicted
 
         return order_res
 
+    except IdempotencyConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as ex:
-        raise HTTPException(status_code=500, detail=f"Транзакция қатесі: {str(ex)}")
+        raise HTTPException(status_code=500, detail="Не удалось сохранить заказ. Повторите с тем же Idempotency-Key.")
 
 @app.get("/api/orders")
-async def get_orders(limit: int = 15):
+async def get_orders(limit: int = Query(default=15, ge=1, le=100)):
     """Тапсырыстар тарихын алу (SQLite ACID дерекқорынан)"""
     if chaos_config["status"] == "dead":
         raise HTTPException(status_code=503, detail=f"{SERVER_ID} сервері тоқтатылған")
@@ -353,6 +373,8 @@ async def get_cache_and_db_stats():
 async def flush_cache_endpoint():
     """Redis кэшін қолмен тазарту"""
     success = await flush_all_cache()
+    if not success:
+        raise HTTPException(status_code=503, detail="Кэш недоступен")
     return {"status": "flushed", "server_id": SERVER_ID, "success": success}
 
 @app.post("/api/chaos")
@@ -390,7 +412,7 @@ def main():
     SERVER_WEIGHT = args.weight
 
     print(f"🚀 [Backend Server] {SERVER_ID} тыңдап жатыр: http://127.0.0.1:{SERVER_PORT} (Салмағы={SERVER_WEIGHT})")
-    uvicorn.run(app, host="0.0.0.0", port=SERVER_PORT, log_level="warning")
+    uvicorn.run(app, host=os.getenv("HOST", "127.0.0.1"), port=SERVER_PORT, log_level="warning")
 
 if __name__ == "__main__":
     main()

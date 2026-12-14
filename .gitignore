@@ -21,3 +21,15 @@ ENV/
 Thumbs.db
 .idea/
 .vscode/
+
+# Local configuration and generated working files
+.env
+.env.*
+!.env.example
+.pytest_cache/
+work/
+*.db-shm
+*.db-wal
+*.sqlite3-shm
+*.sqlite3-wal
+results/

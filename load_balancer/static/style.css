@@ -602,3 +602,11 @@ body {
     font-family: var(--font-mono);
     margin-top: 4px;
 }
+
+/* Navigation remains readable with the full official project title. */
+.header { align-items:flex-start; flex-wrap:wrap; }
+.header-left { flex:1 1 580px; }
+.header-right { flex-wrap:wrap; align-items:center; }
+.header-right > .btn { color:#d6e5f8; background:#1d2b44; border:1px solid #34425b; border-radius:9px; padding:10px 14px; font:600 12px/1.5 system-ui; text-decoration:none; cursor:pointer; }
+.header-right > .btn-primary { background:#347bf6; color:white; }
+#clusterEvents p { color:#9faec5; font:12px/1.7 ui-monospace,monospace; }
