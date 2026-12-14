@@ -28,7 +28,7 @@ function initCharts() {
             labels: ["Server-1", "Server-2", "Server-3"],
             datasets: [{
                 data: [0, 0, 0],
-                backgroundColor: ["#3b82f6", "#10b981", "#8b5cf6"],
+                backgroundColor: ["#293bd9", "#087454", "#7042bb"],
                 borderColor: "#18223c",
                 borderWidth: 2
             }]
@@ -50,7 +50,7 @@ function initCharts() {
             datasets: [{
                 label: "Орташа кідіріс (ms)",
                 data: [0, 0, 0],
-                backgroundColor: ["#3b82f6", "#10b981", "#8b5cf6"],
+                backgroundColor: ["#293bd9", "#087454", "#7042bb"],
                 borderRadius: 6
             }]
         },
@@ -79,28 +79,35 @@ function initCharts() {
 async function fetchStats() {
     try {
         const res = await fetch("/lb/stats");
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
-        document.getElementById("liveMetrics").textContent =
-            `Client errors: ${data.system_stats.total_proxied_errors} · Upstream attempts: ${data.system_stats.upstream_attempts} · Failovers: ${data.system_stats.failover_count} · Recent p95: ${data.recent_p95_ms} ms`;
+        const stats = data.system_stats;
+        document.getElementById("clientErrors").textContent = stats.total_proxied_errors;
+        document.getElementById("upstreamAttempts").textContent = stats.upstream_attempts;
+        document.getElementById("failoverCount").textContent = stats.failover_count;
+        document.getElementById("recentP95").textContent = `${data.recent_p95_ms} ms`;
         const eventBox = document.getElementById("clusterEvents");
-        eventBox.replaceChildren();
-        (data.events || []).slice(0, 5).forEach(event => {
+        const eventLines = (data.events || []).slice(0, 5).map(event => {
             const line = document.createElement("p");
             line.textContent = `${new Date(event.timestamp * 1000).toLocaleTimeString()} · ${event.node} · ${event.status} · ${event.reason}`;
-            eventBox.appendChild(line);
+            return line;
         });
+        eventBox.replaceChildren(...(eventLines.length ? eventLines : ["Кластер оқиғалары әлі тіркелген жоқ."]));
         // Негізгі индикаторларды жаңарту
         currentAlgorithm = data.algorithm;
-        document.querySelectorAll("[data-algo]").forEach(button => button.classList.toggle("active", button.dataset.algo === currentAlgorithm));
+        document.querySelectorAll("[data-algo]").forEach(button => {
+            const selected = button.dataset.algo === currentAlgorithm;
+            button.classList.toggle("active", selected);
+            button.setAttribute("aria-pressed", String(selected));
+        });
         document.getElementById("algoExplanation").innerHTML = ALGO_DESCRIPTIONS[currentAlgorithm] || "";
         document.getElementById("currentAlgoBadge").innerText = currentAlgorithm.toUpperCase();
         document.getElementById("globalTotalReqs").innerText = data.system_stats.total_proxied_requests;
         
         const clusterStatusText = document.getElementById("clusterStatusText");
         clusterStatusText.innerText = `${data.healthy_backends === 0 ? "OFFLINE" : data.healthy_backends < data.total_backends ? "DEGRADED" : "ONLINE"} (${data.healthy_backends}/${data.total_backends})`;
-        clusterStatusText.className = data.healthy_backends === data.total_backends ? "value active" : "value warning";
+        clusterStatusText.dataset.state = data.healthy_backends === data.total_backends ? "online" : "warning";
 
         // Түйіндерді көрсету
         renderNodes(data.backends);
@@ -153,6 +160,9 @@ async function fetchStats() {
         }
 
     } catch (e) {
+        const status = document.getElementById("clusterStatusText");
+        status.textContent = "Байланыс жоқ";
+        status.dataset.state = "warning";
         console.error("Статистика алу қатесі:", e);
     }
 }
@@ -390,7 +400,7 @@ async function startLoadTest() {
 
     summaryBox.style.display = "grid";
     btn.disabled = false;
-    btn.innerText = "▶️ Жүктемені Қайта Іске Қосу";
+    btn.innerText = "Сынақты қайталау";
     isLoadTesting = false;
 
     // Соңғы статистиканы тарту

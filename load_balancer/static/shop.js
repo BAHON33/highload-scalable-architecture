@@ -63,7 +63,8 @@ function saveCustomerInfo() {
 
 // Тауарларды жүктеу
 async function loadProducts(category = "all", search = "") {
-    const grid = document.getElementById("productsGrid");
+    const count = document.getElementById("productCount");
+    count.textContent = "Жүктелуде…";
     const startTs = performance.now();
 
     try {
@@ -77,17 +78,7 @@ async function loadProducts(category = "all", search = "") {
         const latency = Math.round(performance.now() - startTs);
 
         if (!res.ok || !data.products) {
-            grid.innerHTML = `
-                <div style="grid-column: 1/-1; text-align: center; padding: 40px; background: #1e293b; border-radius: 12px; border: 1px solid #334155;">
-                    <div style="font-size: 40px; margin-bottom: 12px;">⚠️</div>
-                    <h3 style="color: #ef4444; margin-bottom: 8px;">Бұлттық серверлер жауап бермеді</h3>
-                    <p style="color: #94a3b8; margin-bottom: 16px;">Серверлерді қалыпты режимге қайтару үшін мына батырманы басыңыз:</p>
-                    <button onclick="restoreAndReload()" style="background: #10b981; color: white; border: none; padding: 12px 24px; border-radius: 8px; font-weight: 700; cursor: pointer;">
-                        ✅ Серверлерді қалпына келтіру және дүкенді жүктеу
-                    </button>
-                </div>
-            `;
-            document.getElementById("handledByTag").innerText = "Барлық серверлер OFFLINE";
+            showCatalogueError("Бұлттық серверлер жауап бермеді");
             return;
         }
 
@@ -103,14 +94,8 @@ async function loadProducts(category = "all", search = "") {
             const queryTime = data.query_time_ms !== undefined ? `${data.query_time_ms} ms` : "";
             if (isHit) {
                 cacheTag.innerText = `⚡ REDIS CACHE (HIT ${queryTime})`;
-                cacheTag.style.background = "rgba(16, 185, 129, 0.2)";
-                cacheTag.style.color = "#34d399";
-                cacheTag.style.border = "1px solid rgba(16, 185, 129, 0.4)";
             } else {
                 cacheTag.innerText = `🗄️ ${data.source === "POSTGRESQL_DB" ? "POSTGRESQL" : "SQLITE"} (MISS ${queryTime})`;
-                cacheTag.style.background = "rgba(59, 130, 246, 0.2)";
-                cacheTag.style.color = "#60a5fa";
-                cacheTag.style.border = "1px solid rgba(59, 130, 246, 0.4)";
             }
         }
 
@@ -120,27 +105,26 @@ async function loadProducts(category = "all", search = "") {
     } catch (err) {
         if (err.name === "AbortError") return;
         console.error("Тауарларды алу қатесі:", err);
-        grid.innerHTML = `
-            <div style="grid-column: 1/-1; text-align: center; padding: 40px; background: #1e293b; border-radius: 12px; border: 1px solid #334155;">
-                <div style="font-size: 40px; margin-bottom: 12px;">⚠️</div>
-                <h3 style="color: #ef4444; margin-bottom: 8px;">Сервермен байланыс жоқ</h3>
-                <p style="color: #94a3b8; margin-bottom: 16px;">Load Balancer немесе серверлер басталуда...</p>
-                <button onclick="restoreAndReload()" style="background: #10b981; color: white; border: none; padding: 12px 24px; border-radius: 8px; font-weight: 700; cursor: pointer;">
-                    🔄 Қайта жүктеу
-                </button>
-            </div>
-        `;
+        showCatalogueError("Сервермен байланыс жоқ");
     }
 }
 
-async function restoreAndReload() {
-    try {
-        await fetch("/lb/chaos/reset_all", { method: "POST" });
-        await new Promise(r => setTimeout(r, 600));
-        await loadProducts();
-    } catch (e) {
-        await loadProducts();
-    }
+function showCatalogueError(message) {
+    allProducts = [];
+    document.getElementById("productCount").textContent = "";
+    document.getElementById("handledByTag").textContent = "Қолжетімсіз";
+    document.getElementById("cacheSourceTag").textContent = "—";
+    document.getElementById("latencyTag").textContent = "—";
+    document.getElementById("productsGrid").innerHTML = `
+        <div class="catalog-error">
+            <h3>${message}</h3>
+            <button class="btn-primary" onclick="reloadCatalogue()">Қайта жүктеу</button>
+        </div>
+    `;
+}
+
+function reloadCatalogue() {
+    return loadProducts(currentCategory, document.getElementById("searchInput").value);
 }
 
 // Сұрыптауды басқару
@@ -166,10 +150,11 @@ function applySortAndRender() {
 // Тауарларды карта түрінде салу
 function renderProducts(products) {
     const grid = document.getElementById("productsGrid");
+    document.getElementById("productCount").textContent = `${products.length} тауар`;
     grid.innerHTML = "";
 
     if (products.length === 0) {
-        grid.innerHTML = `<div class="empty-state" style="grid-column: 1/-1; text-align: center; padding: 50px; color: var(--text-secondary);">Тауарлар табылмады.</div>`;
+        grid.innerHTML = '<div class="empty-state">Тауарлар табылмады. Басқа санатты таңдаңыз немесе іздеу сөзін өзгертіңіз.</div>';
         return;
     }
 
@@ -177,12 +162,12 @@ function renderProducts(products) {
         const card = document.createElement("div");
         card.className = "product-card";
         const isLowStock = p.stock <= 5;
-        const stockBadgeClass = isLowStock ? "style='background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4);'" : "";
+        const stockBadgeClass = isLowStock ? " low-stock" : "";
 
         card.innerHTML = `
             <div class="product-img-wrapper">
                 <img src="${escapeHtml(p.image)}" alt="${escapeHtml(p.title)}" loading="lazy" onerror="this.onerror=null;this.src='/static/product-placeholder.svg'">
-                <span class="product-stock-badge" ${stockBadgeClass}>${p.stock} дана қалды</span>
+                <span class="product-stock-badge${stockBadgeClass}">${p.stock > 0 ? `${p.stock} дана` : "Қоймада жоқ"}</span>
             </div>
             <div class="product-info">
                 <div class="product-meta">
@@ -193,7 +178,7 @@ function renderProducts(products) {
                 <p class="product-desc">${escapeHtml(p.description)}</p>
                 <div class="product-bottom">
                     <span class="product-price">${formatKZT(p.price)}</span>
-                    <button class="btn-add-cart" onclick="addToCart(${p.id})">🛒 Себетке</button>
+                    <button class="btn-add-cart" ${p.stock > 0 ? "" : "disabled"} onclick="addToCart(${p.id})">Себетке</button>
                 </div>
             </div>
         `;
@@ -219,7 +204,9 @@ function formatKZT(amount) {
 function filterCategory(cat) {
     currentCategory = cat;
     document.querySelectorAll(".cat-btn").forEach(b => {
-        b.classList.toggle("active", b.getAttribute("data-cat") === cat);
+        const selected = b.dataset.cat === cat;
+        b.classList.toggle("active", selected);
+        b.setAttribute("aria-pressed", String(selected));
     });
     const searchVal = document.getElementById("searchInput").value;
     loadProducts(cat, searchVal);
@@ -261,11 +248,11 @@ function updateCartBadge() {
 
 function toggleCartModal() {
     const modal = document.getElementById("cartModal");
-    if (modal.style.display === "none" || !modal.style.display) {
+    if (!modal.open) {
         renderCartItems();
-        modal.style.display = "flex";
+        modal.showModal();
     } else {
-        modal.style.display = "none";
+        modal.close();
     }
 }
 
@@ -301,14 +288,14 @@ function renderCartItems() {
             <div style="flex: 1;">
                 <div class="ci-title" style="font-weight: 700; font-size: 14px;">${escapeHtml(item.title)}</div>
                 <div class="ci-price" style="color: var(--text-secondary); font-size: 12px; margin-top: 4px;">
-                    ${formatKZT(item.price)} × ${item.qty} = <strong style="color: white;">${formatKZT(itemTotal)}</strong>
+                    ${formatKZT(item.price)} × ${item.qty} = <strong>${formatKZT(itemTotal)}</strong>
                 </div>
             </div>
             <div class="ci-qty-controls" style="display: flex; align-items: center; gap: 8px;">
                 <button class="ci-btn-qty" onclick="changeQty(${item.id}, -1)">-</button>
                 <span style="font-weight: 700; min-width: 20px; text-align: center;">${item.qty}</span>
                 <button class="ci-btn-qty" onclick="changeQty(${item.id}, 1)">+</button>
-                <button onclick="removeItemFromCart(${item.id})" style="background: none; border: none; color: #ef4444; cursor: pointer; margin-left: 6px; font-size: 14px;" title="Өшіру">🗑️</button>
+                <button class="ci-remove" onclick="removeItemFromCart(${item.id})" aria-label="Тауарды өшіру">×</button>
             </div>
         `;
         container.appendChild(row);
@@ -408,36 +395,36 @@ async function submitOrder() {
         pendingOrder = null;
         sessionStorage.removeItem("cloudscale_pending_order");
         // Себетті тазарту
-        toggleCartModal();
+        document.getElementById("cartModal").close();
         cart = [];
         saveCartToStorage();
         updateCartBadge();
 
-        document.getElementById("orderSuccessModal").style.display = "flex";
+        document.getElementById("orderSuccessModal").showModal();
 
         // Тауарлар қалдығын қайта жүктеу
-        loadProducts(currentCategory);
+        reloadCatalogue();
 
     } catch (err) {
         alert("Тапсырыс беру кезінде желілік қате: " + err);
     } finally {
         btn.disabled = false;
-        btn.innerText = "✅ Тапсырысты Рәсімдеу (Бұлтқа жіберу)";
+        btn.innerText = "Тапсырысты рәсімдеу";
     }
 }
 
 function closeSuccessModal() {
-    document.getElementById("orderSuccessModal").style.display = "none";
+    document.getElementById("orderSuccessModal").close();
 }
 
 // Тапсырыстар тарихын көрсету модалі
 async function toggleOrdersModal() {
     const modal = document.getElementById("ordersModal");
-    if (modal.style.display === "none" || !modal.style.display) {
-        modal.style.display = "flex";
+    if (!modal.open) {
+        modal.showModal();
         await loadOrdersHistory();
     } else {
-        modal.style.display = "none";
+        modal.close();
     }
 }
 
@@ -473,7 +460,7 @@ async function loadOrdersHistory() {
                 <div class="oh-header">
                     <div>
                         <span class="oh-id">#${ord.id}</span>
-                        <span style="font-size: 13px; color: white; margin-left: 8px;">${escapeHtml(ord.customer_name)}</span>
+                        <span style="font-size: 13px; margin-left: 8px;">${escapeHtml(ord.customer_name)}</span>
                     </div>
                     <span class="oh-date">${dateStr}</span>
                 </div>
@@ -503,10 +490,11 @@ function showToast(msg) {
 
     const toast = document.createElement("div");
     toast.id = "shopToast";
+    toast.setAttribute("role", "status");
     toast.style.position = "fixed";
     toast.style.bottom = "24px";
     toast.style.right = "24px";
-    toast.style.background = "#10b981";
+    toast.style.background = "var(--green)";
     toast.style.color = "white";
     toast.style.padding = "12px 20px";
     toast.style.borderRadius = "8px";

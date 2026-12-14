@@ -4,6 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>CloudScale Store - Жоғары жүктемелі бұлттық интернет-дүкен</title>
+    <link rel="stylesheet" href="/static/theme.css">
     <link rel="stylesheet" href="/static/shop.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -15,14 +16,14 @@
         <div class="cs-content">
             <span class="pulse-indicator"></span>
             <span class="cs-text">
-                🌐 <strong>Кластер:</strong> Өңдеген сервер: 
+                <strong>Өңдеген сервер</strong>
                 <span class="server-tag" id="handledByTag">Жүктелуде...</span>
             </span>
-            <span class="server-tag" id="cacheSourceTag" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); margin-left: 6px;">⚡ REDIS CACHE</span>
-            <span class="latency-text" id="latencyTag">~0 ms</span>
+            <span class="server-tag" id="cacheSourceTag">Кэш тексерілуде</span>
+            <span class="latency-text" id="latencyTag">—</span>
         </div>
         <div class="cs-actions">
-            <a href="/dashboard" class="btn-admin-link">⚙️ DevOps / Мониторинг панелі</a>
+            <a href="/dashboard" class="btn-admin-link">Мониторинг панелі <span aria-hidden="true">↗</span></a>
         </div>
     </div>
 
@@ -30,26 +31,24 @@
     <header class="navbar">
         <div class="nav-container">
             <a href="/" class="brand-logo">
-                <span class="logo-icon">⚡</span>
+                <span class="brand-mark" aria-hidden="true">↗</span>
                 <span class="logo-title">CloudScale</span>
                 <span class="logo-sub">Store</span>
             </a>
 
             <!-- Іздеу жолағы -->
             <div class="search-box">
-                <input type="text" id="searchInput" placeholder="Тауарларды іздеу (MacBook, iPhone, Sony...)" oninput="handleSearch()">
-                <button class="search-btn">🔍</button>
+                <input type="search" id="searchInput" aria-label="Тауарларды іздеу" placeholder="Тауарларды іздеу" oninput="handleSearch()">
+                <span class="search-icon" aria-hidden="true"></span>
             </div>
 
             <!-- Әрекеттер батырмалары -->
             <div class="nav-actions">
                 <button class="orders-trigger" onclick="toggleOrdersModal()">
-                    <span class="nav-icon">📦</span>
-                    <span class="nav-btn-text">Тапсырыстарым</span>
+                    <span class="nav-btn-text">Тапсырыс тарихы</span>
                 </button>
 
                 <button class="cart-trigger" onclick="toggleCartModal()">
-                    <span class="nav-icon">🛒</span>
                     <span class="nav-btn-text">Себет</span>
                     <span class="cart-count" id="cartCountBadge">0</span>
                 </button>
@@ -57,31 +56,33 @@
         </div>
     </header>
 
-    <!-- Hero Бөлімі -->
-    <section class="hero-section">
-        <div class="hero-content">
-            <span class="hero-badge">🚀 CLOUDSCALE LAB · МАСШТАБТАЛАТЫН ВЕБ-ҚОСЫМША</span>
-            <h1>Бұлттық дүкен — бірнеше сервер, бір ортақ каталог</h1>
-            <p>Барлық тауарлар мен тапсырыстар бұлттық Load Balancer арқылы теңгерілген репликалар арасында өңделеді. Деректер ортақ базада сақталады; кэш қайталама оқылымдарды азайтады.</p>
-            <div class="hero-tags">
-                <span>🛡️ Health Checks</span>
-                <span>⚡ Failover тәжірибесі</span>
-                <span>🏎️ Cache-aside · TTL 60s</span>
-                <span>🗄️ Транзакциялық тапсырыстар</span>
-            </div>
-        </div>
-    </section>
-
-    <!-- Негізгі тауарлар бөлімі -->
     <main class="main-content">
+        <section class="hero-section" aria-labelledby="shop-title">
+            <div class="hero-content">
+                <h1 id="shop-title">Бұлттық техника дүкені</h1>
+                <p>Тауар таңдаңыз, демо тапсырыс беріңіз және сұранысты қай сервер өңдегенін көріңіз.</p>
+                <a class="hero-action" href="#catalog">Каталогты ашу <span aria-hidden="true">↓</span></a>
+            </div>
+            <div class="request-flow" aria-label="Сұраныс дүкеннен балансировщик арқылы серверлерге бағытталады">
+                <span class="flow-entry" aria-hidden="true">Дүкен</span>
+                <span class="flow-router" aria-hidden="true">Load Balancer</span>
+                <div class="flow-nodes" aria-hidden="true">
+                    <span>Server-1</span><span>Server-2</span><span>Server-3</span>
+                </div>
+            </div>
+        </section>
+        <div class="catalog-heading" id="catalog">
+            <h2>Тауарлар каталогы</h2>
+            <span id="productCount" role="status"></span>
+        </div>
         <!-- Құралдар жолағы (Toolbar: Categories + Sort) -->
         <div class="shop-toolbar">
             <div class="category-tabs">
-                <button class="cat-btn active" data-cat="all" onclick="filterCategory('all')">Барлығы</button>
-                <button class="cat-btn" data-cat="laptops" onclick="filterCategory('laptops')">💻 Ноутбуктер</button>
-                <button class="cat-btn" data-cat="smartphones" onclick="filterCategory('smartphones')">📱 Смартфондар</button>
-                <button class="cat-btn" data-cat="accessories" onclick="filterCategory('accessories')">🎧 Құлаққаптар</button>
-                <button class="cat-btn" data-cat="watches" onclick="filterCategory('watches')">⌚ Ақылды сағаттар</button>
+                <button class="cat-btn active" aria-pressed="true" data-cat="all" onclick="filterCategory('all')">Барлығы</button>
+                <button class="cat-btn" aria-pressed="false" data-cat="laptops" onclick="filterCategory('laptops')">Ноутбуктер</button>
+                <button class="cat-btn" aria-pressed="false" data-cat="smartphones" onclick="filterCategory('smartphones')">Смартфондар</button>
+                <button class="cat-btn" aria-pressed="false" data-cat="accessories" onclick="filterCategory('accessories')">Құлаққаптар</button>
+                <button class="cat-btn" aria-pressed="false" data-cat="watches" onclick="filterCategory('watches')">Ақылды сағаттар</button>
             </div>
 
             <div class="sort-wrapper">
@@ -105,11 +106,11 @@
     </main>
 
     <!-- Себет модальді терезесі (Cart Modal) -->
-    <div class="modal-overlay" id="cartModal" style="display: none;">
+    <dialog class="modal-overlay" id="cartModal" aria-labelledby="cart-title">
         <div class="modal-content">
             <div class="modal-header">
-                <h2>🛒 Сіздің Себетіңіз</h2>
-                <button class="close-btn" onclick="toggleCartModal()">&times;</button>
+                <h2 id="cart-title">Себет</h2>
+                <button class="close-btn" aria-label="Себетті жабу" onclick="toggleCartModal()">&times;</button>
             </div>
             
             <div class="cart-items" id="cartItemsContainer">
@@ -124,24 +125,28 @@
 
                 <!-- Тапсырыс беру формасы -->
                 <div class="checkout-form">
-                    <h3>Тапсырыс беруші деректері:</h3>
-                    <input type="text" id="custName" placeholder="Аты-жөніңіз (мысалы: Азамат)" oninput="saveCustomerInfo()">
-                    <input type="tel" id="custPhone" placeholder="Телефон нөміріңіз (+7 ...)" oninput="saveCustomerInfo()">
-                    <input type="text" id="custAddr" placeholder="Жеткізу мекенжайы (Қала, көше...)" oninput="saveCustomerInfo()">
+                    <h3>Демо тапсырыс</h3>
+                    <p>Сынақ үшін ойдан шығарылған деректерді енгізіңіз.</p>
+                    <label for="custName">Аты-жөні</label>
+                    <input type="text" id="custName" oninput="saveCustomerInfo()">
+                    <label for="custPhone">Телефон нөмірі</label>
+                    <input type="tel" id="custPhone" oninput="saveCustomerInfo()">
+                    <label for="custAddr">Жеткізу мекенжайы</label>
+                    <input type="text" id="custAddr" oninput="saveCustomerInfo()">
                     <button class="btn-checkout" id="btnCheckout" onclick="submitOrder()">
-                        ✅ Тапсырысты Рәсімдеу (Бұлтқа жіберу)
+                        Тапсырысты рәсімдеу
                     </button>
                 </div>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- Тапсырыстар тарихы модалі (Orders History Modal) -->
-    <div class="modal-overlay" id="ordersModal" style="display: none;">
+    <dialog class="modal-overlay" id="ordersModal" aria-labelledby="orders-title">
         <div class="modal-content" style="max-width: 650px;">
             <div class="modal-header">
-                <h2>📦 Менің Тапсырыстарым (Дерекқор тарихы)</h2>
-                <button class="close-btn" onclick="toggleOrdersModal()">&times;</button>
+                <h2 id="orders-title">Тапсырыс тарихы</h2>
+                <button class="close-btn" aria-label="Тарихты жабу" onclick="toggleOrdersModal()">&times;</button>
             </div>
             
             <div class="orders-history-container" id="ordersHistoryContainer">
@@ -154,13 +159,13 @@
                 <button class="btn-secondary" onclick="toggleOrdersModal()">Жабу</button>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- Тапсырыс сәтті қабылданды модалі -->
-    <div class="modal-overlay" id="orderSuccessModal" style="display: none;">
+    <dialog class="modal-overlay" id="orderSuccessModal" aria-labelledby="success-title">
         <div class="modal-content success-card">
             <div class="success-icon">🎉</div>
-            <h2>Тапсырыс Сәтті Қабылданды!</h2>
+            <h2 id="success-title">Тапсырыс қабылданды</h2>
             <p class="order-id-text" id="confirmedOrderId">Тапсырыс #ORD-000000</p>
             
             <div class="cloud-receipt">
@@ -174,7 +179,7 @@
                 </div>
                 <div class="cr-row">
                     <span>Redis кэші:</span>
-                    <span class="cr-status">⚡ Авто-тазартылды (Eviction)</span>
+                    <span class="cr-status">Каталог нұсқасы жаңарды</span>
                 </div>
                 <div class="cr-row">
                     <span>Жалпы сома:</span>
@@ -192,7 +197,7 @@
                 <a href="/dashboard" class="btn-primary">📊 Админ панельден көру</a>
             </div>
         </div>
-    </div>
+    </dialog>
 
     <!-- Төменгі деректеме -->
     <footer class="footer">

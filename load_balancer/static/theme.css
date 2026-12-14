@@ -1,0 +1,43 @@
+:root {
+    color-scheme: light;
+    --canvas: #f3f5fa;
+    --surface: #fff;
+    --surface-soft: #f6f8fd;
+    --ink: #151d35;
+    --muted: #526079;
+    --line: #dbe2ee;
+    --blue: #293bd9;
+    --blue-hover: #202fb1;
+    --green: #087454;
+    --display: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --mono: 'JetBrains Mono', ui-monospace, monospace;
+}
+
+* { box-sizing: border-box; }
+
+button, input, select { font: inherit; }
+
+:focus-visible {
+    outline: 3px solid #2456f2 !important;
+    outline-offset: 3px;
+}
+
+.brand-mark {
+    display: inline-grid;
+    width: 36px;
+    height: 36px;
+    color: white;
+    background: var(--blue);
+    border-radius: 10px;
+    place-items: center;
+    font: 800 21px/1 var(--display);
+    flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+}

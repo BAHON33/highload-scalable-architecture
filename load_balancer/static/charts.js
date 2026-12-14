@@ -36,7 +36,7 @@ class Chart {
             let angle = -Math.PI / 2;
             c.lineWidth = r * 0.32;
             if (!sum) {
-                c.strokeStyle = "#263554";
+                c.strokeStyle = "#dbe2ee";
                 c.beginPath(); c.arc(w / 2, cy, r * 0.8, 0, Math.PI * 2); c.stroke();
             }
             values.forEach((value, i) => {
@@ -45,7 +45,7 @@ class Chart {
                 c.beginPath(); c.arc(w / 2, cy, r * 0.8, angle, next); c.stroke();
                 angle = next;
             });
-            c.fillStyle = "#e2e8f0"; c.font = "bold 23px system-ui";
+            c.fillStyle = "#151d35"; c.font = "bold 23px system-ui";
             c.fillText(String(sum), w / 2, cy + 8);
             c.font = "11px system-ui";
             this.data.labels.forEach((label, i) => {
@@ -61,7 +61,7 @@ class Chart {
                 const bh = value / max * (plotHeight - 20);
                 c.fillStyle = colors[i % colors.length];
                 c.fillRect(x, plotHeight - bh + 20, bw, bh);
-                c.fillStyle = "#cbd5e1";
+                c.fillStyle = "#526079";
                 c.fillText(`${Number(value).toFixed(1)} ms`, x + bw / 2, plotHeight - bh + 12);
                 c.fillText(this.data.labels[i], x + bw / 2, h - 12);
             });
